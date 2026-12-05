@@ -59,7 +59,7 @@ export default function Dashboard() {
   return (
     <div className="min-h-screen bg-background" data-testid="dashboard-page">
       {/* Header */}
-      <header className="border-b bg-card/50 backdrop-blur-sm sticky top-0 z-50">
+      <header className="app-bar border-b sticky top-0 z-50">
         <div className="max-w-5xl mx-auto px-4 h-14 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">
             <svg viewBox="0 0 32 32" className="w-7 h-7 text-primary" fill="none">
@@ -96,60 +96,29 @@ export default function Dashboard() {
         </div>
       </header>
 
-      <main className="max-w-5xl mx-auto px-4 py-6 space-y-6">
-        {/* Balance summary */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <Card>
-            <CardContent className="pt-5 pb-4">
-              <div className="flex items-center gap-3">
-                <div className="p-2 rounded-lg bg-primary/10">
-                  <Wallet className="w-5 h-5 text-primary" />
-                </div>
-                <div>
-                  <p className="text-xs text-muted-foreground font-medium">Overall Balance</p>
-                  <p className={`text-lg font-bold ${totalBalance > 0 ? "text-emerald-600 dark:text-emerald-400" : totalBalance < 0 ? "text-red-500" : "text-foreground"}`}>
-                    {totalBalance > 0 ? "+" : totalBalance < 0 ? "-" : ""}${Math.abs(totalBalance).toFixed(2)}
-                  </p>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardContent className="pt-5 pb-4">
-              <div className="flex items-center gap-3">
-                <div className="p-2 rounded-lg bg-emerald-500/10">
-                  <TrendingUp className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
-                </div>
-                <div>
-                  <p className="text-xs text-muted-foreground font-medium">You Are Owed</p>
-                  <p className="text-lg font-bold text-emerald-600 dark:text-emerald-400">
-                    ${owedToYou.toFixed(2)}
-                  </p>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardContent className="pt-5 pb-4">
-              <div className="flex items-center gap-3">
-                <div className="p-2 rounded-lg bg-red-500/10">
-                  <TrendingDown className="w-5 h-5 text-red-500" />
-                </div>
-                <div>
-                  <p className="text-xs text-muted-foreground font-medium">You Owe</p>
-                  <p className="text-lg font-bold text-red-500">
-                    ${youOwe.toFixed(2)}
-                  </p>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-        </div>
+      <main className="max-w-5xl mx-auto px-4 py-6 sm:py-9 space-y-8">
+        <section className="balance-overview" aria-label="Balance summary">
+          <div className="balance-feature">
+            <div className="balance-feature-copy">
+              <h1>Overall Balance</h1>
+              <p className="balance-amount">{balanceData ? `${totalBalance > 0 ? "+" : totalBalance < 0 ? "-" : ""}$${Math.abs(totalBalance).toFixed(2)}` : "—"}</p>
+            </div>
+            <div className="balance-art" aria-hidden="true"><i /><i /><i /></div>
+          </div>
+          <div className="balance-tile balance-credit">
+            <TrendingUp aria-hidden="true" />
+            <div><p>You Are Owed</p><strong>{balanceData ? `$${owedToYou.toFixed(2)}` : "—"}</strong></div>
+          </div>
+          <div className="balance-tile balance-debit">
+            <TrendingDown aria-hidden="true" />
+            <div><p>You Owe</p><strong>{balanceData ? `$${youOwe.toFixed(2)}` : "—"}</strong></div>
+          </div>
+        </section>
 
         {/* Groups section */}
         <div>
           <div className="flex items-center justify-between mb-4">
-            <h2 className="text-lg font-semibold">Your Groups</h2>
+            <h2 className="section-title">Your Groups</h2>
             <div className="flex gap-2">
               <Button size="sm" variant="secondary" onClick={() => setJoinOpen(true)} data-testid="button-join-group">
                 <UserPlus className="w-4 h-4 mr-1.5" />
@@ -177,14 +146,14 @@ export default function Dashboard() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {groups.map((g: any) => (
                 <Link key={g.id} href={`/group/${g.id}`}>
-                  <Card className="cursor-pointer hover-elevate transition-colors" data-testid={`card-group-${g.id}`}>
+                  <Card data-category={g.category} className="group-tile cursor-pointer hover-elevate transition-colors" data-testid={`card-group-${g.id}`}>
                     <CardContent className="p-4 flex items-center justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
-                        <div className="p-2 rounded-lg bg-primary/10 shrink-0">
+                        <div className="group-mark shrink-0">
                           {categoryIcons[g.category] || categoryIcons.other}
                         </div>
                         <div className="min-w-0">
-                          <p className="font-semibold text-sm truncate">{g.name}</p>
+                          <p className="font-semibold text-base truncate">{g.name}</p>
                           {g.description && (
                             <p className="text-xs text-muted-foreground truncate">{g.description}</p>
                           )}
@@ -222,7 +191,7 @@ export default function Dashboard() {
         {/* Recent activity */}
         {activity && activity.length > 0 && (
           <div>
-            <h2 className="text-lg font-semibold mb-4">Recent Activity</h2>
+            <h2 className="section-title mb-4">Recent Activity</h2>
             <Card>
               <CardContent className="p-0 divide-y">
                 {activity.slice(0, 8).map((a: any, i: number) => (
