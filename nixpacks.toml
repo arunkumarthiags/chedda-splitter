@@ -1,0 +1,3 @@
+# Railway sets NODE_ENV=production before compiling the client and server.
+[phases.install]
+cmds = ["npm ci --include=dev"]
