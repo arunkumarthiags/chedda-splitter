@@ -396,7 +396,7 @@ export default function GroupPage() {
               <div className="space-y-2">
                 <div className="flex gap-2">
                   <Input
-                    placeholder="Search expenses..."
+                    aria-label="Search expenses" placeholder="Search expenses..."
                     value={filterDesc}
                     onChange={e => setFilterDesc(e.target.value)}
                     className="flex-1 h-8 text-sm"

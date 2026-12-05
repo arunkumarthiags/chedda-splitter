@@ -1,6 +1,6 @@
 // Exercises both build outputs with a disposable database and a loopback identity provider.
 import assert from "node:assert/strict";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -121,12 +121,24 @@ test("a trip can be created, edited and partially settled in Chrome", { timeout:
     await page.getByRole("menuitemradio", { name: label, exact: true }).click();
     await page.getByRole("menu").waitFor({ state: "hidden" });
   }
+  async function checkAccessibility(selector) {
+    const source = await readFile(process.env.AXE_SCRIPT, "utf8");
+    await page.evaluate(source);
+    const failures = await page.evaluate(async selector => {
+      const { violations } = await window.axe.run(selector, {
+        runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21aa"] },
+      });
+      return violations.map(v => ({ rule: v.id, targets: v.nodes.map(n => n.target) }));
+    }, selector);
+    assert.deepEqual(failures, [], "Accessibility findings in " + selector);
+  }
   await selectAppearance("Holiday");
   await selectAppearance("Light");
   await page.reload();
   await byId("dashboard-page").getByText("+$7.00", { exact: true }).waitFor();
   assert.equal(await page.locator("html").getAttribute("data-palette"), "holiday");
   assert.equal(await page.locator("html").evaluate(el => el.classList.contains("dark")), false);
+  await checkAccessibility(".balance-overview");
   await page.screenshot({ path: "appearance-previews/holiday-dashboard.png", fullPage: true });
   await page.setViewportSize({ width: 320, height: 760 });
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -136,10 +148,12 @@ test("a trip can be created, edited and partially settled in Chrome", { timeout:
   await assertFits();
   await selectAppearance("Dark");
   assert.equal(await page.locator("html").evaluate(el => el.classList.contains("dark")), true);
+  await checkAccessibility(".balance-overview");
   await page.screenshot({ path: "appearance-previews/holiday-phone.png", fullPage: true });
   await card.click();
   await byId("button-add-expense").waitFor();
   await assertFits();
+  await checkAccessibility(".group-summary");
   await byId("tab-balances").click();
   await assertFits();
   await selectAppearance("Everyday");

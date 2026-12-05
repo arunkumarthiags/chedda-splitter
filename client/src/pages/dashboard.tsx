@@ -74,7 +74,7 @@ export default function Dashboard() {
             <div className="pl-2 border-l">
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <button className="flex items-center gap-2 rounded-md px-2 py-1 hover:bg-muted transition-colors" data-testid="button-user-menu">
+                  <button className="flex items-center gap-2 rounded-md px-2 py-1 hover:bg-muted transition-colors" aria-label="Account menu" data-testid="button-user-menu">
                     <UserAvatar name={user?.displayName || "U"} color={user?.avatarColor || "#1B9C85"} size="sm" />
                     <span className="text-sm font-medium hidden sm:inline">{user?.displayName}</span>
                   </button>
