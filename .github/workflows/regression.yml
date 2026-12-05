@@ -27,7 +27,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: .nvmrc
           cache: npm
       - run: npm ci
       - run: npm run check
@@ -52,5 +52,11 @@ jobs:
           # Production connections require TLS. Enable it on the disposable service.
           docker exec -u postgres "$POSTGRES_CONTAINER" sh -ec 'cd "$PGDATA"; umask 077; openssl req -new -x509 -nodes -subj /CN=localhost -days 1 -keyout server.key -out server.crt >/dev/null 2>&1'
           psql "$CHEDDA_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl = on" -c "SELECT pg_reload_conf()"
-          npm install --prefix "$RUNNER_TEMP/chedda-browser" --no-save --no-package-lock --ignore-scripts --no-audit --no-fund playwright-core@1.58.2
-          PLAYWRIGHT_MODULE="$RUNNER_TEMP/chedda-browser/node_modules/playwright-core/index.mjs" node --test test/browser-smoke.mjs
+          npm install --prefix "$RUNNER_TEMP/chedda-browser" --no-save --no-package-lock --ignore-scripts --no-audit --no-fund playwright-core@1.58.2 axe-core@4.10.3
+          AXE_SCRIPT="$RUNNER_TEMP/chedda-browser/node_modules/axe-core/axe.min.js" PLAYWRIGHT_MODULE="$RUNNER_TEMP/chedda-browser/node_modules/playwright-core/index.mjs" node --test test/browser-smoke.mjs
+      - name: Save appearance previews
+        uses: actions/upload-artifact@v4
+        with:
+          name: cheddasplit-appearance
+          path: appearance-previews/*.png
+          retention-days: 7

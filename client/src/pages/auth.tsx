@@ -1,3 +1,4 @@
+import { ThemeToggle } from "@/components/ThemeToggle";
 import { useEffect, useState } from "react";
 import { useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
@@ -63,7 +64,7 @@ export default function AuthPage({ startRecovery = false }: { startRecovery?: bo
   }
 
   const BrandPanel = () => (
-    <div className="hidden lg:flex lg:w-1/2 bg-primary p-12 flex-col justify-between text-primary-foreground">
+    <div className="auth-brand hidden lg:flex lg:w-1/2 p-12 flex-col justify-between text-primary-foreground">
       <div>
         <div className="flex items-center gap-3 mb-2">
           <svg viewBox="0 0 32 32" className="w-10 h-10" fill="none">
@@ -127,7 +128,8 @@ export default function AuthPage({ startRecovery = false }: { startRecovery?: bo
     <div className="min-h-screen flex" data-testid="auth-page">
       <BrandPanel />
 
-      <div className="flex-1 flex items-center justify-center p-6">
+      <div className="auth-form-pane relative flex-1 flex items-center justify-center px-5 py-16">
+        <div className="absolute right-4 top-3"><ThemeToggle /></div>
         {/* Forgot password — sent confirmation */}
         {mode === "forgotSent" && (
           <Card className="w-full max-w-md">

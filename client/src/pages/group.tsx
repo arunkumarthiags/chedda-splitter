@@ -310,14 +310,14 @@ export default function GroupPage() {
   return (
     <div className="min-h-screen bg-background" data-testid="group-page">
       {/* Header */}
-      <header className="border-b bg-card/50 backdrop-blur-sm sticky top-0 z-50">
+      <header className="app-bar border-b sticky top-0 z-50">
         <div className="max-w-5xl mx-auto px-4 h-14 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <Link href="/">
-              <Button variant="ghost" size="icon" data-testid="button-back">
+            <Button variant="ghost" size="icon" asChild>
+              <Link href="/" aria-label="Back to dashboard" data-testid="button-back">
                 <ArrowLeft className="w-4 h-4" />
-              </Button>
-            </Link>
+              </Link>
+            </Button>
             <div className="min-w-0">
               <h1 className="font-bold text-sm truncate">{group?.name}</h1>
               <p className="text-xs text-muted-foreground">{members?.length || 0} {(members?.length || 0) === 1 ? 'member' : 'members'}</p>
@@ -338,7 +338,7 @@ export default function GroupPage() {
 
       <main className="max-w-5xl mx-auto px-4 py-6 space-y-6">
         {/* Summary cards */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="group-summary grid grid-cols-2 sm:grid-cols-4 gap-3">
           <Card>
             <CardContent className="pt-4 pb-3 text-center">
               <p className="text-xs text-muted-foreground mb-1">Total Spent</p>
@@ -348,7 +348,7 @@ export default function GroupPage() {
           <Card>
             <CardContent className="pt-4 pb-3 text-center">
               <p className="text-xs text-muted-foreground mb-1">Your Balance</p>
-              <p className={`text-lg font-bold ${(myBalance?.amount || 0) > 0 ? "text-emerald-600 dark:text-emerald-400" : (myBalance?.amount || 0) < 0 ? "text-red-500" : ""}`}>
+              <p className={`text-lg font-bold ${(myBalance?.amount || 0) > 0 ? "text-emerald-700 dark:text-emerald-300" : (myBalance?.amount || 0) < 0 ? "text-rose-700 dark:text-rose-300" : ""}`}>
                 {(myBalance?.amount || 0) > 0 ? "+" : (myBalance?.amount || 0) < 0 ? "-" : ""}${Math.abs(myBalance?.amount || 0).toFixed(2)}
               </p>
             </CardContent>
@@ -381,7 +381,7 @@ export default function GroupPage() {
 
         {/* Tabs */}
         <Tabs defaultValue="expenses">
-          <TabsList className="w-full">
+          <TabsList aria-label="Group sections" className="group-tabs w-full">
             <TabsTrigger value="expenses" className="flex-1" data-testid="tab-expenses">Expenses</TabsTrigger>
             <TabsTrigger value="balances" className="flex-1" data-testid="tab-balances">Balances</TabsTrigger>
             <TabsTrigger value="stats" className="flex-1" data-testid="tab-stats">Stats</TabsTrigger>
@@ -396,7 +396,7 @@ export default function GroupPage() {
               <div className="space-y-2">
                 <div className="flex gap-2">
                   <Input
-                    placeholder="Search expenses..."
+                    aria-label="Search expenses" placeholder="Search expenses..."
                     value={filterDesc}
                     onChange={e => setFilterDesc(e.target.value)}
                     className="flex-1 h-8 text-sm"
@@ -410,7 +410,7 @@ export default function GroupPage() {
                 </div>
                 <div className="flex gap-2 flex-wrap">
                   <Select value={filterCategory} onValueChange={setFilterCategory}>
-                    <SelectTrigger className="h-8 text-xs w-36" data-testid="select-filter-category">
+                    <SelectTrigger className="h-8 text-xs w-36" aria-label="Filter by category" data-testid="select-filter-category">
                       <SelectValue placeholder="Category" />
                     </SelectTrigger>
                     <SelectContent>
@@ -425,7 +425,7 @@ export default function GroupPage() {
                     </SelectContent>
                   </Select>
                   <Select value={filterPaidBy} onValueChange={setFilterPaidBy}>
-                    <SelectTrigger className="h-8 text-xs w-36" data-testid="select-filter-payer">
+                    <SelectTrigger className="h-8 text-xs w-36" aria-label="Filter by payer" data-testid="select-filter-payer">
                       <SelectValue placeholder="Paid by" />
                     </SelectTrigger>
                     <SelectContent>
@@ -436,7 +436,7 @@ export default function GroupPage() {
                     </SelectContent>
                   </Select>
                   <Select value={sortBy} onValueChange={setSortBy}>
-                    <SelectTrigger className="h-8 text-xs w-36" data-testid="select-sort">
+                    <SelectTrigger className="h-8 text-xs w-36" aria-label="Sort expenses" data-testid="select-sort">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -482,10 +482,10 @@ export default function GroupPage() {
                         </div>
                         <div className="flex items-start gap-1 shrink-0">
                           <span className="font-bold text-sm pt-1">${exp.amount.toFixed(2)}</span>
-                          <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setEditExpense(exp)} data-testid={`button-edit-expense-${exp.id}`}>
+                          <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setEditExpense(exp)} aria-label={`Edit ${exp.description}`} data-testid={`button-edit-expense-${exp.id}`}>
                             <Pencil className="w-3.5 h-3.5 text-muted-foreground" />
                           </Button>
-                          <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => deleteExpense(exp)} data-testid={`button-delete-expense-${exp.id}`}>
+                          <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => deleteExpense(exp)} aria-label={`Delete ${exp.description}`} data-testid={`button-delete-expense-${exp.id}`}>
                             <Trash2 className="w-3.5 h-3.5 text-muted-foreground" />
                           </Button>
                         </div>
@@ -502,7 +502,7 @@ export default function GroupPage() {
                       <Card key={s.id} className="mb-2" data-testid={`card-settlement-${s.id}`}>
                         <CardContent className="p-4 flex items-center gap-3">
                           <div className="p-2 rounded-lg bg-emerald-500/10 shrink-0">
-                            <Handshake className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                            <Handshake className="w-4 h-4 text-emerald-700 dark:text-emerald-300" />
                           </div>
                           <div className="flex-1 min-w-0">
                             <p className="text-sm font-medium">
@@ -511,8 +511,8 @@ export default function GroupPage() {
                             <p className="text-xs text-muted-foreground">{new Date(s.createdAt).toLocaleDateString()}</p>
                             {s.notes && <p className="text-xs text-muted-foreground italic">"{s.notes}"</p>}
                           </div>
-                          <span className="font-bold text-sm text-emerald-600 dark:text-emerald-400">${s.amount.toFixed(2)}</span>
-                          <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0" onClick={() => deleteSettlement(s)} data-testid={`button-delete-settlement-${s.id}`}>
+                          <span className="font-bold text-sm text-emerald-700 dark:text-emerald-300">${s.amount.toFixed(2)}</span>
+                          <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0" onClick={() => deleteSettlement(s)} aria-label={`Delete settlement`} data-testid={`button-delete-settlement-${s.id}`}>
                             <Trash2 className="w-3.5 h-3.5 text-muted-foreground" />
                           </Button>
                         </CardContent>
@@ -556,7 +556,7 @@ export default function GroupPage() {
                     <div key={b.userId} className="px-4 py-3 flex items-center gap-3" data-testid={`balance-${b.userId}`}>
                       <UserAvatar name={b.displayName} color={b.avatarColor} size="sm" />
                       <span className="text-sm font-medium flex-1">{b.displayName}{b.isCurrentMember === false ? " (former member)" : ""}</span>
-                      <span className={`text-sm font-bold ${b.amount > 0 ? "text-emerald-600 dark:text-emerald-400" : b.amount < 0 ? "text-red-500" : "text-muted-foreground"}`}>
+                      <span className={`text-sm font-bold ${b.amount > 0 ? "text-emerald-700 dark:text-emerald-300" : b.amount < 0 ? "text-rose-700 dark:text-rose-300" : "text-muted-foreground"}`}>
                         {b.amount > 0 ? "+" : b.amount < 0 ? "-" : ""}${Math.abs(b.amount).toFixed(2)}
                       </span>
                     </div>
@@ -587,7 +587,7 @@ export default function GroupPage() {
                           <p className="text-sm font-medium">{d.toUserName}</p>
                         </div>
                         <div className="text-right">
-                          <span className="text-lg font-bold text-red-500">${d.amount.toFixed(2)}</span>
+                          <span className="text-lg font-bold text-rose-700 dark:text-rose-300">${d.amount.toFixed(2)}</span>
                         </div>
                       </CardContent>
                     </Card>
@@ -600,7 +600,7 @@ export default function GroupPage() {
               <Card>
                 <CardContent className="py-8 text-center">
                   <div className="w-12 h-12 rounded-full bg-emerald-500/10 flex items-center justify-center mx-auto mb-3">
-                    <Check className="w-6 h-6 text-emerald-600 dark:text-emerald-400" />
+                    <Check className="w-6 h-6 text-emerald-700 dark:text-emerald-300" />
                   </div>
                   <h3 className="font-semibold mb-1">All settled up</h3>
                   <p className="text-sm text-muted-foreground">No outstanding debts in this group.</p>
@@ -697,7 +697,7 @@ export default function GroupPage() {
                         size="icon"
                         className="h-7 w-7 text-muted-foreground hover:text-destructive"
                         onClick={() => removeMember(m.user.id)}
-                        data-testid={`button-remove-member-${m.user.id}`}
+                        aria-label={`Remove ${m.user.displayName}`} data-testid={`button-remove-member-${m.user.id}`}
                       >
                         <UserX className="w-4 h-4" />
                       </Button>
