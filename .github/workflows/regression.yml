@@ -29,7 +29,10 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-      - run: npm ci
+      - name: Install build dependencies under production settings
+        env:
+          NODE_ENV: production
+        run: npm ci --include=dev
       - run: npm run check
       - run: node --import tsx --test tests/*.test.ts
       - run: npm run build
