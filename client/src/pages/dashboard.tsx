@@ -1,3 +1,4 @@
+import type { BalanceSummary } from "@shared/balance-summary";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/lib/auth";
@@ -40,7 +41,7 @@ export default function Dashboard() {
     queryFn: getQueryFn({ on401: "throw" }),
   });
 
-  const { data: balanceData } = useQuery<{ balance: number }>({
+  const { data: balanceData } = useQuery<BalanceSummary>({
     queryKey: ["/api/user/balance"],
     queryFn: getQueryFn({ on401: "throw" }),
   });
@@ -51,6 +52,9 @@ export default function Dashboard() {
   });
 
   const totalBalance = balanceData?.balance ?? 0;
+  // Older servers can still return just the net balance during a rolling deploy.
+  const owedToYou = balanceData?.owedToYou ?? Math.max(0, totalBalance);
+  const youOwe = balanceData?.youOwe ?? Math.max(0, -totalBalance);
 
   return (
     <div className="min-h-screen bg-background" data-testid="dashboard-page">
@@ -119,7 +123,7 @@ export default function Dashboard() {
                 <div>
                   <p className="text-xs text-muted-foreground font-medium">You Are Owed</p>
                   <p className="text-lg font-bold text-emerald-600 dark:text-emerald-400">
-                    ${totalBalance > 0 ? totalBalance.toFixed(2) : "0.00"}
+                    ${owedToYou.toFixed(2)}
                   </p>
                 </div>
               </div>
@@ -134,7 +138,7 @@ export default function Dashboard() {
                 <div>
                   <p className="text-xs text-muted-foreground font-medium">You Owe</p>
                   <p className="text-lg font-bold text-red-500">
-                    ${totalBalance < 0 ? Math.abs(totalBalance).toFixed(2) : "0.00"}
+                    ${youOwe.toFixed(2)}
                   </p>
                 </div>
               </div>

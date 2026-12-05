@@ -1,0 +1,46 @@
+name: Regression checks
+on: [pull_request]
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: chedda_test
+          POSTGRES_USER: chedda_test
+          POSTGRES_PASSWORD: local_test_only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: node --import tsx --test tests/*.test.ts
+      - run: npm run build
+      - name: Create disposable test tables
+        env:
+          DATABASE_URL: postgresql://chedda_test:local_test_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/chedda_test
+        run: |
+          npm run db:push
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE ROLE anon NOLOGIN' -c 'CREATE ROLE authenticated NOLOGIN'
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/001_password_recovery.sql
+      - name: Test ledger through the HTTP API
+        env:
+          CHEDDA_TEST_DATABASE_URL: postgresql://chedda_test:local_test_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/chedda_test
+        run: node --import tsx --test --test-force-exit test/ledger-api.test.mjs

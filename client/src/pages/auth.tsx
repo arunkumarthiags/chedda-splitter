@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,8 +9,8 @@ import { Wallet, Users, Receipt, ArrowRight, ArrowLeft } from "lucide-react";
 
 type Mode = "login" | "register" | "forgotPassword" | "forgotSent";
 
-export default function AuthPage() {
-  const [mode, setMode] = useState<Mode>("login");
+export default function AuthPage({ startRecovery = false }: { startRecovery?: boolean }) {
+  const [mode, setMode] = useState<Mode>(startRecovery ? "forgotPassword" : "login");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
@@ -18,6 +18,19 @@ export default function AuthPage() {
   const [loading, setLoading] = useState(false);
   const { login, register, forgotPassword } = useAuth();
   const { toast } = useToast();
+
+  useEffect(() => {
+    if (startRecovery) window.history.replaceState(null, "", window.location.pathname + "?forgot=1");
+  }, [startRecovery]);
+
+  function returnToLogin() {
+    if (startRecovery) {
+      window.location.replace(window.location.pathname);
+      return;
+    }
+    setMode("login");
+    resetFields();
+  }
 
   function resetFields() {
     setUsername("");
@@ -129,7 +142,7 @@ export default function AuthPage() {
               <Button
                 variant="outline"
                 className="w-full gap-2"
-                onClick={() => { setMode("login"); resetFields(); }}
+                onClick={returnToLogin}
               >
                 <ArrowLeft className="w-4 h-4" />
                 Back to sign in
@@ -167,7 +180,7 @@ export default function AuthPage() {
               <div className="mt-4 text-center">
                 <button
                   className="text-sm text-muted-foreground hover:underline flex items-center gap-1 mx-auto"
-                  onClick={() => { setMode("login"); resetFields(); }}
+                  onClick={returnToLogin}
                 >
                   <ArrowLeft className="w-3 h-3" />
                   Back to sign in

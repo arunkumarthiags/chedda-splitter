@@ -138,6 +138,7 @@ export type Activity = {
 
 // Balance type (computed)
 export type Balance = {
+  isCurrentMember: boolean;
   userId: number;
   displayName: string;
   avatarColor: string;

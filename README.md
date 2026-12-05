@@ -171,6 +171,10 @@ ALTER TABLE public.settlements    ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.audit_logs     ENABLE ROW LEVEL SECURITY;
 ```
 
+Before deploying the server, run [the password recovery migration](migrations/001_password_recovery.sql) in the same database as the application, using its Postgres owner. It creates one private table for short-lived recovery credentials, with at most one row per account. The query role in `DATABASE_URL` needs access to that table. Keep `chedda_private` outside Supabase’s exposed API schemas.
+
+The existing Supabase recovery email template and `APP_URL` continue to work. New emails open the app with a one-time code. The user enters the account email and new password, on any device. Links sent before this update open the request form for a fresh link. New installs also require this migration. For rollback, retain the table and deploy the previous app version. In-flight links from the rolled-back release require a fresh email. A rollback to the previous version also restores its prior authentication and logging behavior.
+
 ### 3. Configure Supabase redirect URLs
 
 Supabase dashboard → **Authentication** → **URL Configuration** → add your app's public URL to **Redirect URLs** (required for password reset emails to work).

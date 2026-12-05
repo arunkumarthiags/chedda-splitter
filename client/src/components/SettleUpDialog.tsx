@@ -68,6 +68,7 @@ export function SettleUpDialog({ open, onOpenChange, groupId, members, currentUs
       queryClient.invalidateQueries({ queryKey: ["/api/groups", groupId, "balances"] });
       queryClient.invalidateQueries({ queryKey: ["/api/groups", groupId, "debts"] });
       queryClient.invalidateQueries({ queryKey: ["/api/groups", groupId, "settlements"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/groups", groupId, "audit"] });
       queryClient.invalidateQueries({ queryKey: ["/api/user/balance"] });
       queryClient.invalidateQueries({ queryKey: ["/api/activity"] });
       toast({ title: "Settlement recorded", description: `$${parseFloat(amount).toFixed(2)} settled` });

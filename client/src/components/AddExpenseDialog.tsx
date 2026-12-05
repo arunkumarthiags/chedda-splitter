@@ -1,3 +1,4 @@
+import { formSplits } from "@shared/ledger";
 import { useState, useEffect } from "react";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
@@ -52,56 +53,13 @@ export function AddExpenseDialog({ open, onOpenChange, groupId, members, current
     }
   }, [open, members, currentUserId]);
 
-  function computeSplits(): { userId: number; amount: number }[] | null {
-    const total = parseFloat(amount);
-    if (isNaN(total) || total <= 0) return null;
-
-    if (splitType === "equal") {
-      if (selectedMembers.length === 0) return null;
-      const perPerson = Math.round((total / selectedMembers.length) * 100) / 100;
-      const splits = selectedMembers.map((uid, i) => ({
-        userId: uid,
-        amount: i === 0 ? Math.round((total - perPerson * (selectedMembers.length - 1)) * 100) / 100 : perPerson,
-      }));
-      return splits;
-    }
-
-    if (splitType === "exact") {
-      const splits: { userId: number; amount: number }[] = [];
-      let sum = 0;
-      for (const m of members) {
-        const val = parseFloat(exactAmounts[m.id] || "0");
-        if (val > 0) {
-          splits.push({ userId: m.id, amount: Math.round(val * 100) / 100 });
-          sum += val;
-        }
-      }
-      if (Math.abs(sum - total) > 0.02) return null;
-      return splits;
-    }
-
-    if (splitType === "percentage") {
-      const splits: { userId: number; amount: number }[] = [];
-      let totalPct = 0;
-      for (const m of members) {
-        const pct = parseFloat(percentages[m.id] || "0");
-        totalPct += pct;
-        if (pct > 0) {
-          splits.push({ userId: m.id, amount: Math.round((total * pct / 100) * 100) / 100 });
-        }
-      }
-      if (Math.abs(totalPct - 100) > 0.5) return null;
-      return splits;
-    }
-
-    return null;
-  }
-
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    const splits = computeSplits();
-    if (!splits) {
-      toast({ title: "Invalid split", description: splitType === "exact" ? "Exact amounts must equal the total." : splitType === "percentage" ? "Percentages must add up to 100%." : "Select at least one member.", variant: "destructive" });
+    let splits;
+    try {
+      splits = formSplits(amount, splitType, selectedMembers, exactAmounts, percentages);
+    } catch (err) {
+      toast({ title: "Invalid split", description: err instanceof Error ? err.message : "Check the split.", variant: "destructive" });
       return;
     }
     setLoading(true);
@@ -116,6 +74,7 @@ export function AddExpenseDialog({ open, onOpenChange, groupId, members, current
         notes: notes || undefined,
       });
       queryClient.invalidateQueries({ queryKey: ["/api/groups", groupId, "expenses"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/groups", groupId, "audit"] });
       queryClient.invalidateQueries({ queryKey: ["/api/groups", groupId, "balances"] });
       queryClient.invalidateQueries({ queryKey: ["/api/groups", groupId, "debts"] });
       queryClient.invalidateQueries({ queryKey: ["/api/user/balance"] });
@@ -219,7 +178,7 @@ export function AddExpenseDialog({ open, onOpenChange, groupId, members, current
 
               <TabsContent value="exact" className="mt-3">
                 <p className="text-xs text-muted-foreground mb-2">
-                  Enter exact amounts &mdash; Remaining: <span className={Math.abs(exactSum - totalAmount) < 0.02 ? "text-emerald-600 dark:text-emerald-400 font-medium" : "text-red-500 font-medium"}>
+                  Enter exact amounts &mdash; Remaining: <span className={Math.round(exactSum * 100) === Math.round(totalAmount * 100) ? "text-emerald-600 dark:text-emerald-400 font-medium" : "text-red-500 font-medium"}>
                     ${(totalAmount - exactSum).toFixed(2)}
                   </span>
                 </p>
@@ -245,8 +204,8 @@ export function AddExpenseDialog({ open, onOpenChange, groupId, members, current
 
               <TabsContent value="percentage" className="mt-3">
                 <p className="text-xs text-muted-foreground mb-2">
-                  Enter percentages &mdash; Total: <span className={Math.abs(pctSum - 100) < 0.5 ? "text-emerald-600 dark:text-emerald-400 font-medium" : "text-red-500 font-medium"}>
-                    {pctSum.toFixed(0)}%
+                  Enter percentages &mdash; Total: <span className={Math.round(pctSum * 100) === 10000 ? "text-emerald-600 dark:text-emerald-400 font-medium" : "text-red-500 font-medium"}>
+                    {Number(pctSum.toFixed(2))}%
                   </span>
                 </p>
                 <div className="space-y-2">
@@ -257,7 +216,7 @@ export function AddExpenseDialog({ open, onOpenChange, groupId, members, current
                       <div className="flex items-center gap-1">
                         <Input
                           type="number"
-                          step="1"
+                          step="0.01"
                           min="0"
                           max="100"
                           className="w-20 text-right"
