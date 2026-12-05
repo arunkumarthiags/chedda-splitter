@@ -44,3 +44,13 @@ jobs:
         env:
           CHEDDA_TEST_DATABASE_URL: postgresql://chedda_test:local_test_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/chedda_test
         run: node --import tsx --test --test-force-exit test/ledger-api.test.mjs
+      - name: Exercise the production build in Chrome
+        env:
+          CHEDDA_TEST_DATABASE_URL: postgresql://chedda_test:local_test_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/chedda_test
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          # Production connections require TLS. Enable it on the disposable service.
+          docker exec -u postgres "$POSTGRES_CONTAINER" sh -ec 'cd "$PGDATA"; umask 077; openssl req -new -x509 -nodes -subj /CN=localhost -days 1 -keyout server.key -out server.crt >/dev/null 2>&1'
+          psql "$CHEDDA_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl = on" -c "SELECT pg_reload_conf()"
+          npm install --prefix "$RUNNER_TEMP/chedda-browser" --no-save --no-package-lock --ignore-scripts --no-audit --no-fund playwright-core@1.58.2
+          PLAYWRIGHT_MODULE="$RUNNER_TEMP/chedda-browser/node_modules/playwright-core/index.mjs" node --test test/browser-smoke.mjs
