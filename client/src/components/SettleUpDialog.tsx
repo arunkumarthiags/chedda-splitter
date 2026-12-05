@@ -68,6 +68,7 @@ export function SettleUpDialog({ open, onOpenChange, groupId, members, currentUs
       queryClient.invalidateQueries({ queryKey: ["/api/groups", groupId, "balances"] });
       queryClient.invalidateQueries({ queryKey: ["/api/groups", groupId, "debts"] });
       queryClient.invalidateQueries({ queryKey: ["/api/groups", groupId, "settlements"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/groups", groupId, "audit"] });
       queryClient.invalidateQueries({ queryKey: ["/api/user/balance"] });
       queryClient.invalidateQueries({ queryKey: ["/api/activity"] });
       toast({ title: "Settlement recorded", description: `$${parseFloat(amount).toFixed(2)} settled` });
@@ -116,7 +117,11 @@ export function SettleUpDialog({ open, onOpenChange, groupId, members, currentUs
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-2">
               <Label>Who paid</Label>
-              <Select value={paidById} onValueChange={setPaidById}>
+              <Select value={paidById} onValueChange={id => {
+                if (!id) return;
+                setPaidById(id);
+                if (id === paidToId) setPaidToId("");
+              }}>
                 <SelectTrigger data-testid="select-settle-from">
                   <SelectValue placeholder="Select..." />
                 </SelectTrigger>
@@ -129,13 +134,15 @@ export function SettleUpDialog({ open, onOpenChange, groupId, members, currentUs
             </div>
             <div className="space-y-2">
               <Label>Paid to</Label>
-              <Select value={paidToId} onValueChange={setPaidToId}>
+              <Select value={paidToId} onValueChange={id => {
+                if (id) setPaidToId(id);
+              }}>
                 <SelectTrigger data-testid="select-settle-to">
                   <SelectValue placeholder="Select..." />
                 </SelectTrigger>
                 <SelectContent>
-                  {members.filter(m => m.id.toString() !== paidById).map(m => (
-                    <SelectItem key={m.id} value={m.id.toString()}>{m.displayName}</SelectItem>
+                  {members.map(m => (
+                    <SelectItem key={m.id} value={m.id.toString()} disabled={m.id.toString() === paidById}>{m.displayName}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>

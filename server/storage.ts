@@ -1,3 +1,4 @@
+import { summarizeGroupBalances, type BalanceSummary } from "@shared/balance-summary";
 import {
   type User, type InsertUser, users,
   type Group, type InsertGroup, groups,
@@ -12,11 +13,40 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { eq, and, desc, sql } from "drizzle-orm";
 import crypto from "crypto";
+import { expenseSplits as validateSplits, LedgerError, positiveAmount } from "@shared/ledger";
 
 const client = postgres(process.env.DATABASE_URL!, {
   ssl: process.env.NODE_ENV === "production" ? "require" : false,
 });
 export const db = drizzle(client);
+
+type LedgerTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+type SplitAmount = { userId: number; amount: number };
+type ExpenseUpdate = {
+  description: string;
+  category: string;
+  notes?: string;
+  allocation?: { amount: number; paidById: number; splitType: string; splits: SplitAmount[] };
+};
+
+async function lockLedger(tx: LedgerTransaction, groupId: number, actorId: number, participants: number[] = []) {
+  // Membership changes take the same lock. Validate membership again after acquiring it.
+  await tx.select({ id: groups.id }).from(groups).where(eq(groups.id, groupId)).for("update");
+  const rows = await tx.select({ id: groupMembers.userId }).from(groupMembers).where(eq(groupMembers.groupId, groupId));
+  const active = new Set(rows.map(row => row.id));
+  if (!active.has(actorId)) throw new LedgerError("Not a member of this group", 403);
+  if (participants.some(id => !active.has(id))) throw new LedgerError("Select current group members for all participants");
+}
+
+async function insertSplits(tx: LedgerTransaction, expenseId: number, splits: SplitAmount[]) {
+  await tx.insert(expenseSplits).values(splits.map(s => ({ expenseId, userId: s.userId, amount: String(s.amount) })));
+}
+
+async function ledgerAudit(tx: LedgerTransaction, groupId: number, actorId: number, action: string, detail: string) {
+  const [actor] = await tx.select({ name: users.displayName }).from(users).where(eq(users.id, actorId));
+  await tx.insert(auditLogs).values({ groupId, userId: actorId, action, details: `${actor.name} ${detail}`, createdAt: new Date().toISOString() });
+}
+
 
 const AVATAR_COLORS = [
   "#1B9C85", "#E8AA42", "#4A6FA5", "#D35D6E", "#6C5B7B",
@@ -31,6 +61,43 @@ function getRandomColor(): string {
   return AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)];
 }
 
+export class MembershipError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
+// A participant's historical share remains in the ledger after their access ends.
+async function readGroupBalances(connection: Pick<typeof db, "execute">, groupId: number): Promise<Balance[]> {
+  const rows = await connection.execute(sql`
+    with entries(user_id, amount) as (
+      select paid_by_id, amount from expenses where group_id = ${groupId}
+      union all
+      select s.user_id, -s.amount from expense_splits s
+        join expenses e on e.id = s.expense_id where e.group_id = ${groupId}
+      union all
+      select paid_by_id, amount from settlements where group_id = ${groupId}
+      union all
+      select paid_to_id, -amount from settlements where group_id = ${groupId}
+    ), totals as (
+      select user_id, round(sum(amount), 2) as amount from entries group by user_id
+    ), current_members as (
+      select user_id, min(id) as membership_id from group_members
+        where group_id = ${groupId} group by user_id
+    )
+    select u.id, u.display_name, u.avatar_color, coalesce(t.amount, 0) as amount,
+      m.membership_id is not null as is_current
+    from current_members m full join totals t using (user_id)
+    join users u on u.id = coalesce(t.user_id, m.user_id)
+    where m.membership_id is not null or t.amount <> 0
+    order by m.membership_id nulls last, u.id
+  `);
+  return rows.map(row => ({
+    userId: Number(row.id), displayName: String(row.display_name), avatarColor: String(row.avatar_color),
+    amount: Number(row.amount), isCurrentMember: row.is_current === true,
+  }));
+}
+
 export interface IStorage {
   // Users
   getUser(id: number): Promise<User | undefined>;
@@ -42,22 +109,21 @@ export interface IStorage {
   // Groups
   createGroup(group: InsertGroup, userId: number): Promise<Group>;
   getGroup(id: number): Promise<Group | undefined>;
-  getGroupByInviteCode(code: string): Promise<Group | undefined>;
   getUserGroups(userId: number): Promise<Group[]>;
   getGroupMembers(groupId: number): Promise<(GroupMember & { user: User })[]>;
-  addGroupMember(groupId: number, userId: number): Promise<GroupMember>;
-  removeGroupMember(groupId: number, userId: number, action: "left" | "removed", actorId: number): Promise<void>;
+  joinGroup(code: string, userId: number): Promise<Group>;
+  removeGroupMember(groupId: number, userId: number, action: "left" | "removed", actorId: number): Promise<Group>;
   isGroupMember(groupId: number, userId: number): Promise<boolean>;
 
   // Expenses
-  createExpense(expense: InsertExpense, splits: { userId: number; amount: number }[]): Promise<Expense>;
+  createExpense(expense: InsertExpense, splits: SplitAmount[], actorId: number): Promise<Expense>;
   getExpense(id: number): Promise<Expense | undefined>;
   getGroupExpenses(groupId: number): Promise<(Expense & { paidBy: User; splits: (ExpenseSplit & { user: User })[] })[]>;
-  updateExpense(id: number, userId: number, data: { description: string; amount: number; paidById: number; category: string; splitType: string; notes?: string }, splits: { userId: number; amount: number }[]): Promise<Expense>;
-  deleteExpense(id: number, userId: number): Promise<void>;
+  updateExpense(id: number, groupId: number, actorId: number, data: ExpenseUpdate): Promise<Expense>;
+  deleteExpense(id: number, groupId: number, actorId: number): Promise<void>;
 
   // Settlements
-  createSettlement(settlement: InsertSettlement): Promise<Settlement>;
+  createSettlement(settlement: InsertSettlement, actorId: number): Promise<Settlement>;
   getSettlement(id: number): Promise<Settlement | undefined>;
   getGroupSettlements(groupId: number): Promise<(Settlement & { paidBy: User; paidTo: User })[]>;
   deleteSettlement(id: number, groupId: number, userId: number): Promise<void>;
@@ -65,7 +131,7 @@ export interface IStorage {
   // Balances
   getGroupBalances(groupId: number): Promise<Balance[]>;
   getSimplifiedDebts(groupId: number): Promise<SimplifiedDebt[]>;
-  getUserTotalBalance(userId: number): Promise<number>;
+  getUserBalanceSummary(userId: number): Promise<BalanceSummary>;
 
   // Activity
   getGroupActivity(groupId: number): Promise<Activity[]>;
@@ -137,11 +203,6 @@ export class DatabaseStorage implements IStorage {
     return rows[0];
   }
 
-  async getGroupByInviteCode(code: string): Promise<Group | undefined> {
-    const rows = await db.select().from(groups).where(eq(groups.inviteCode, code));
-    return rows[0];
-  }
-
   async getUserGroups(userId: number): Promise<Group[]> {
     const memberRows = await db.select().from(groupMembers).where(eq(groupMembers.userId, userId));
     if (memberRows.length === 0) return [];
@@ -167,19 +228,23 @@ export class DatabaseStorage implements IStorage {
     return result;
   }
 
-  async addGroupMember(groupId: number, userId: number): Promise<GroupMember> {
-    const rows = await db.insert(groupMembers).values({
-      groupId,
-      userId,
-      joinedAt: new Date().toISOString(),
-    }).returning();
+  async joinGroup(code: string, userId: number): Promise<Group> {
+    return db.transaction(async tx => {
+      const [group] = await tx.select().from(groups).where(eq(groups.inviteCode, code)).for("update");
+      if (!group) throw new MembershipError(404, "Invalid invite code");
+      const [existing] = await tx.select({ id: groupMembers.id }).from(groupMembers)
+        .where(and(eq(groupMembers.groupId, group.id), eq(groupMembers.userId, userId)));
+      if (existing) throw new MembershipError(400, "Already a member of this group");
 
-    // Audit log
-    const userRows = await db.select().from(users).where(eq(users.id, userId));
-    const actorName = userRows[0]?.displayName ?? "Someone";
-    await this.createAuditLog(groupId, userId, "member_joined", `${actorName} joined the group`);
-
-    return rows[0];
+      const now = new Date().toISOString();
+      await tx.insert(groupMembers).values({ groupId: group.id, userId, joinedAt: now });
+      const [member] = await tx.select({ name: users.displayName }).from(users).where(eq(users.id, userId));
+      await tx.insert(auditLogs).values({
+        groupId: group.id, userId, action: "member_joined",
+        details: `${member.name} joined the group`, createdAt: now,
+      });
+      return group;
+    });
   }
 
   async isGroupMember(groupId: number, userId: number): Promise<boolean> {
@@ -188,43 +253,58 @@ export class DatabaseStorage implements IStorage {
     return rows.length > 0;
   }
 
-  async removeGroupMember(groupId: number, userId: number, action: "left" | "removed", actorId: number): Promise<void> {
-    const targetRows = await db.select().from(users).where(eq(users.id, userId));
-    const targetName = targetRows[0]?.displayName ?? "Someone";
+  async removeGroupMember(groupId: number, userId: number, action: "left" | "removed", actorId: number): Promise<Group> {
+    return db.transaction(async tx => {
+      const [group] = await tx.select().from(groups).where(eq(groups.id, groupId)).for("update");
+      if (!group) throw new MembershipError(404, "Group not found");
+      const roster = await tx.select({ id: groupMembers.userId, name: users.displayName }).from(groupMembers)
+        .innerJoin(users, eq(users.id, groupMembers.userId)).where(eq(groupMembers.groupId, groupId))
+        .orderBy(groupMembers.id);
+      if (!roster.some(member => member.id === actorId)) {
+        throw new MembershipError(403, "Not a member of this group");
+      }
+      if (action === "removed" && group.createdBy !== actorId) {
+        throw new MembershipError(403, "Only the group owner can remove members");
+      }
+      if ((action === "left") !== (actorId === userId)) {
+        throw new MembershipError(400, "Use the leave option to leave the group yourself");
+      }
+      const target = roster.find(member => member.id === userId);
+      if (!target) throw new MembershipError(404, "User is not a member of this group");
+      const balances = await readGroupBalances(tx, groupId);
+      if (balances.find(member => member.userId === userId)?.amount !== 0) {
+        throw new MembershipError(409, `Settle ${target.name}'s outstanding balance before leaving or removing them.`);
+      }
 
-    await db.delete(groupMembers)
-      .where(and(eq(groupMembers.groupId, groupId), eq(groupMembers.userId, userId)));
-
-    const details = action === "left"
-      ? `${targetName} left the group`
-      : `${targetName} was removed from the group`;
-    await this.createAuditLog(groupId, actorId, action === "left" ? "member_left" : "member_removed", details);
+      await tx.delete(groupMembers).where(and(eq(groupMembers.groupId, groupId), eq(groupMembers.userId, userId)));
+      const successor = group.createdBy === userId ? roster.find(member => member.id !== userId) : undefined;
+      let updatedGroup = group;
+      if (action === "removed" || successor) {
+        [updatedGroup] = await tx.update(groups).set({
+          ...(action === "removed" ? { inviteCode: generateInviteCode() } : {}),
+          ...(successor ? { createdBy: successor.id } : {}),
+        }).where(eq(groups.id, groupId)).returning();
+      }
+      const departure = action === "left" ? "left the group" : "was removed from the group";
+      const transfer = successor ? `. ${successor.name} is now the group owner` : "";
+      await tx.insert(auditLogs).values({
+        groupId, userId: actorId, action: action === "left" ? "member_left" : "member_removed",
+        details: `${target.name} ${departure}${transfer}`, createdAt: new Date().toISOString(),
+      });
+      return updatedGroup;
+    });
   }
 
   // Expenses
-  async createExpense(expense: InsertExpense, splits: { userId: number; amount: number }[]): Promise<Expense> {
-    const now = new Date().toISOString();
-    const expenseRows = await db.insert(expenses).values({
-      ...expense,
-      createdAt: now,
-    }).returning();
-    const newExpense = expenseRows[0];
-
-    for (const split of splits) {
-      await db.insert(expenseSplits).values({
-        expenseId: newExpense.id,
-        userId: split.userId,
-        amount: String(split.amount),
-      });
-    }
-
-    // Audit log
-    const userRows = await db.select().from(users).where(eq(users.id, newExpense.paidById));
-    const actorName = userRows[0]?.displayName ?? "Someone";
-    const amt = parseFloat(newExpense.amount as string).toFixed(2);
-    await this.createAuditLog(newExpense.groupId, newExpense.paidById, "expense_created", `${actorName} added "${newExpense.description}" ($${amt})`);
-
-    return newExpense;
+  async createExpense(expense: InsertExpense, splits: SplitAmount[], actorId: number): Promise<Expense> {
+    validateSplits(expense.amount, "exact", splits);
+    return db.transaction(async tx => {
+      await lockLedger(tx, expense.groupId, actorId, [expense.paidById, ...splits.map(s => s.userId)]);
+      const [row] = await tx.insert(expenses).values({ ...expense, createdAt: new Date().toISOString() }).returning();
+      await insertSplits(tx, row.id, splits);
+      await ledgerAudit(tx, row.groupId, actorId, "expense_created", `added "${row.description}" ($${Number(row.amount).toFixed(2)})`);
+      return row;
+    });
   }
 
   async getExpense(id: number): Promise<Expense | undefined> {
@@ -259,69 +339,53 @@ export class DatabaseStorage implements IStorage {
     return result;
   }
 
-  async deleteExpense(id: number, userId: number): Promise<void> {
-    const expRows = await db.select().from(expenses).where(eq(expenses.id, id));
-    const exp = expRows[0];
-
-    await db.delete(expenseSplits).where(eq(expenseSplits.expenseId, id));
-    await db.delete(expenses).where(eq(expenses.id, id));
-
-    // Audit log (fire-and-forget if expense already missing)
-    if (exp) {
-      const userRows = await db.select().from(users).where(eq(users.id, userId));
-      const actorName = userRows[0]?.displayName ?? "Someone";
-      const amt = parseFloat(exp.amount as string).toFixed(2);
-      await this.createAuditLog(exp.groupId, userId, "expense_deleted", `${actorName} deleted "${exp.description}" ($${amt})`);
-    }
+  async deleteExpense(id: number, groupId: number, actorId: number): Promise<void> {
+    await db.transaction(async tx => {
+      await lockLedger(tx, groupId, actorId);
+      const condition = and(eq(expenses.id, id), eq(expenses.groupId, groupId));
+      const [row] = await tx.select().from(expenses).where(condition);
+      if (!row) throw new LedgerError("Expense not found", 404);
+      await tx.delete(expenseSplits).where(eq(expenseSplits.expenseId, id));
+      await tx.delete(expenses).where(condition);
+      await ledgerAudit(tx, groupId, actorId, "expense_deleted", `deleted "${row.description}" ($${Number(row.amount).toFixed(2)})`);
+    });
   }
 
-  async updateExpense(id: number, userId: number, data: { description: string; amount: number; paidById: number; category: string; splitType: string; notes?: string }, splits: { userId: number; amount: number }[]): Promise<Expense> {
-    await db.update(expenses).set({
-      description: data.description,
-      amount: String(data.amount),
-      paidById: data.paidById,
-      category: data.category,
-      splitType: data.splitType,
-      notes: data.notes ?? null,
-    }).where(eq(expenses.id, id));
-
-    await db.delete(expenseSplits).where(eq(expenseSplits.expenseId, id));
-    for (const split of splits) {
-      await db.insert(expenseSplits).values({
-        expenseId: id,
-        userId: split.userId,
-        amount: String(split.amount),
-      });
-    }
-
-    const updatedRows = await db.select().from(expenses).where(eq(expenses.id, id));
-    const updated = updatedRows[0];
-
-    const userRows = await db.select().from(users).where(eq(users.id, userId));
-    const actorName = userRows[0]?.displayName ?? "Someone";
-    const amt = parseFloat(updated.amount as string).toFixed(2);
-    await this.createAuditLog(updated.groupId, userId, "expense_updated", `${actorName} updated "${updated.description}" ($${amt})`);
-
-    return updated;
+  async updateExpense(id: number, groupId: number, actorId: number, data: ExpenseUpdate): Promise<Expense> {
+    const allocation = data.allocation;
+    if (allocation) validateSplits(allocation.amount, "exact", allocation.splits);
+    return db.transaction(async tx => {
+      const participants = allocation ? [allocation.paidById, ...allocation.splits.map(s => s.userId)] : [];
+      await lockLedger(tx, groupId, actorId, participants);
+      const [row] = await tx.update(expenses).set({
+        description: data.description,
+        category: data.category,
+        notes: data.notes ?? null,
+        ...(allocation && { amount: String(allocation.amount), paidById: allocation.paidById, splitType: allocation.splitType }),
+      }).where(and(eq(expenses.id, id), eq(expenses.groupId, groupId))).returning();
+      if (!row) throw new LedgerError("Expense not found", 404);
+      if (allocation) {
+        await tx.delete(expenseSplits).where(eq(expenseSplits.expenseId, id));
+        await insertSplits(tx, row.id, allocation.splits);
+      }
+      await ledgerAudit(tx, groupId, actorId, "expense_updated", `updated "${row.description}" ($${Number(row.amount).toFixed(2)})`);
+      return row;
+    });
   }
 
   // Settlements
-  async createSettlement(settlement: InsertSettlement): Promise<Settlement> {
-    const rows = await db.insert(settlements).values({
-      ...settlement,
-      createdAt: new Date().toISOString(),
-    }).returning();
-    const newSettlement = rows[0];
 
-    // Audit log
-    const paidByRows = await db.select().from(users).where(eq(users.id, newSettlement.paidById));
-    const paidToRows = await db.select().from(users).where(eq(users.id, newSettlement.paidToId));
-    const paidByName = paidByRows[0]?.displayName ?? "Someone";
-    const paidToName = paidToRows[0]?.displayName ?? "someone";
-    const amt = parseFloat(newSettlement.amount as string).toFixed(2);
-    await this.createAuditLog(newSettlement.groupId, newSettlement.paidById, "settlement_created", `${paidByName} paid $${amt} to ${paidToName}`);
-
-    return newSettlement;
+  async createSettlement(settlement: InsertSettlement, actorId: number): Promise<Settlement> {
+    const amount = positiveAmount(settlement.amount);
+    if (settlement.paidById === settlement.paidToId) throw new LedgerError("Select two different members");
+    return db.transaction(async tx => {
+      await lockLedger(tx, settlement.groupId, actorId, [settlement.paidById, settlement.paidToId]);
+      const [row] = await tx.insert(settlements).values({ ...settlement, createdAt: new Date().toISOString() }).returning();
+      const [payer] = await tx.select({ name: users.displayName }).from(users).where(eq(users.id, row.paidById));
+      const [recipient] = await tx.select({ name: users.displayName }).from(users).where(eq(users.id, row.paidToId));
+      await ledgerAudit(tx, row.groupId, actorId, "settlement_created", `recorded a $${amount.toFixed(2)} payment from ${payer.name} to ${recipient.name}`);
+      return row;
+    });
   }
 
   async getSettlement(id: number): Promise<Settlement | undefined> {
@@ -345,71 +409,19 @@ export class DatabaseStorage implements IStorage {
     return result;
   }
 
-  async deleteSettlement(id: number, groupId: number, userId: number): Promise<void> {
-    const sRows = await db.select().from(settlements).where(eq(settlements.id, id));
-    const s = sRows[0];
-
-    await db.delete(settlements).where(eq(settlements.id, id));
-
-    if (s) {
-      const userRows = await db.select().from(users).where(eq(users.id, userId));
-      const actorName = userRows[0]?.displayName ?? "Someone";
-      const amt = parseFloat(s.amount as string).toFixed(2);
-      await this.createAuditLog(groupId, userId, "settlement_deleted", `${actorName} deleted a $${amt} settlement`);
-    }
+  async deleteSettlement(id: number, groupId: number, actorId: number): Promise<void> {
+    await db.transaction(async tx => {
+      await lockLedger(tx, groupId, actorId);
+      const [row] = await tx.delete(settlements).where(and(eq(settlements.id, id), eq(settlements.groupId, groupId))).returning();
+      if (!row) throw new LedgerError("Settlement not found", 404);
+      await ledgerAudit(tx, groupId, actorId, "settlement_deleted", `deleted a $${Number(row.amount).toFixed(2)} settlement`);
+    });
   }
 
   // Balances
+
   async getGroupBalances(groupId: number): Promise<Balance[]> {
-    const members = await this.getGroupMembers(groupId);
-    const balanceMap: Record<number, number> = {};
-
-    for (const m of members) {
-      balanceMap[m.userId] = 0;
-    }
-
-    // Get all expenses for the group
-    const expenseRows = await db.select().from(expenses)
-      .where(eq(expenses.groupId, groupId));
-
-    for (const exp of expenseRows) {
-      const expAmount = parseFloat(exp.amount as string);
-      // Person who paid gets credit
-      if (balanceMap[exp.paidById] !== undefined) {
-        balanceMap[exp.paidById] += expAmount;
-      }
-
-      // Each person's split is a debit
-      const splitRows = await db.select().from(expenseSplits)
-        .where(eq(expenseSplits.expenseId, exp.id));
-
-      for (const s of splitRows) {
-        if (balanceMap[s.userId] !== undefined) {
-          balanceMap[s.userId] -= parseFloat(s.amount as string);
-        }
-      }
-    }
-
-    // Get all settlements
-    const settlementRows = await db.select().from(settlements)
-      .where(eq(settlements.groupId, groupId));
-
-    for (const s of settlementRows) {
-      const sAmount = parseFloat(s.amount as string);
-      if (balanceMap[s.paidById] !== undefined) {
-        balanceMap[s.paidById] += sAmount;
-      }
-      if (balanceMap[s.paidToId] !== undefined) {
-        balanceMap[s.paidToId] -= sAmount;
-      }
-    }
-
-    return members.map(m => ({
-      userId: m.userId,
-      displayName: m.user.displayName,
-      avatarColor: m.user.avatarColor,
-      amount: Math.round(balanceMap[m.userId] * 100) / 100,
-    }));
+    return readGroupBalances(db, groupId);
   }
 
   async getSimplifiedDebts(groupId: number): Promise<SimplifiedDebt[]> {
@@ -420,10 +432,11 @@ export class DatabaseStorage implements IStorage {
     const creditors: { userId: number; displayName: string; avatarColor: string; amount: number }[] = [];
 
     for (const b of balances) {
-      if (b.amount < -0.01) {
-        debtors.push({ ...b, amount: Math.abs(b.amount) });
-      } else if (b.amount > 0.01) {
-        creditors.push({ ...b, amount: b.amount });
+      const balanceCents = Math.round(b.amount * 100);
+      if (balanceCents < 0) {
+        debtors.push({ ...b, amount: -balanceCents });
+      } else if (balanceCents > 0) {
+        creditors.push({ ...b, amount: balanceCents });
       }
     }
 
@@ -436,7 +449,7 @@ export class DatabaseStorage implements IStorage {
 
     while (i < debtors.length && j < creditors.length) {
       const debt = Math.min(debtors[i].amount, creditors[j].amount);
-      if (debt > 0.01) {
+      if (debt > 0) {
         result.push({
           fromUserId: debtors[i].userId,
           fromUserName: debtors[i].displayName,
@@ -444,31 +457,31 @@ export class DatabaseStorage implements IStorage {
           toUserId: creditors[j].userId,
           toUserName: creditors[j].displayName,
           toAvatarColor: creditors[j].avatarColor,
-          amount: Math.round(debt * 100) / 100,
+          amount: debt / 100,
         });
       }
       debtors[i].amount -= debt;
       creditors[j].amount -= debt;
-      if (debtors[i].amount < 0.01) i++;
-      if (creditors[j].amount < 0.01) j++;
+      if (debtors[i].amount === 0) i++;
+      if (creditors[j].amount === 0) j++;
     }
 
     return result;
   }
 
-  async getUserTotalBalance(userId: number): Promise<number> {
+  async getUserBalanceSummary(userId: number): Promise<BalanceSummary> {
     const userGroups = await this.getUserGroups(userId);
-    let total = 0;
+    const amounts: number[] = [];
 
     for (const g of userGroups) {
       const balances = await this.getGroupBalances(g.id);
       const userBalance = balances.find(b => b.userId === userId);
       if (userBalance) {
-        total += userBalance.amount;
+        amounts.push(userBalance.amount);
       }
     }
 
-    return Math.round(total * 100) / 100;
+    return summarizeGroupBalances(amounts);
   }
 
   // Activity

@@ -1,3 +1,4 @@
+import { allocate, formSplits } from "@shared/ledger";
 import { useState, useEffect } from "react";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
@@ -40,6 +41,7 @@ export function EditExpenseDialog({ open, onOpenChange, expense, members, curren
   const [category, setCategory] = useState("general");
   const [splitType, setSplitType] = useState("equal");
   const [notes, setNotes] = useState("");
+  const [allocationChanged, setAllocationChanged] = useState(false);
   const [loading, setLoading] = useState(false);
   const { toast } = useToast();
 
@@ -49,6 +51,7 @@ export function EditExpenseDialog({ open, onOpenChange, expense, members, curren
 
   useEffect(() => {
     if (open && expense) {
+      setAllocationChanged(false);
       setDescription(expense.description);
       setAmount(expense.amount.toFixed(2));
       setPaidById(expense.paidById.toString());
@@ -56,87 +59,59 @@ export function EditExpenseDialog({ open, onOpenChange, expense, members, curren
       setSplitType(expense.splitType);
       setNotes(expense.notes ?? "");
 
+      const activeIds = new Set(members.map(m => m.id));
+      const currentSplits = expense.splits.filter(s => activeIds.has(s.userId));
       if (expense.splitType === "equal") {
-        setSelectedMembers(expense.splits.map(s => s.userId));
+        setSelectedMembers(currentSplits.map(s => s.userId));
         setExactAmounts({});
         setPercentages({});
       } else if (expense.splitType === "exact") {
-        setSelectedMembers(expense.splits.map(s => s.userId));
+        setSelectedMembers(currentSplits.map(s => s.userId));
         const ea: Record<number, string> = {};
-        expense.splits.forEach(s => { ea[s.userId] = s.amount.toFixed(2); });
+        currentSplits.forEach(s => { ea[s.userId] = s.amount.toFixed(2); });
         setExactAmounts(ea);
         setPercentages({});
       } else if (expense.splitType === "percentage") {
-        setSelectedMembers(expense.splits.map(s => s.userId));
+        setSelectedMembers(currentSplits.map(s => s.userId));
         const pct: Record<number, string> = {};
-        expense.splits.forEach(s => { pct[s.userId] = ((s.amount / expense.amount) * 100).toFixed(0); });
+        const weights = expense.splits.map(s => Math.max(0, Math.round(s.amount * 100)));
+        if (weights.some(w => w > 0)) {
+          const basisPoints = allocate(10000, weights);
+          expense.splits.forEach((s, i) => {
+            if (activeIds.has(s.userId)) pct[s.userId] = String(basisPoints[i] / 100);
+          });
+        }
         setExactAmounts({});
         setPercentages(pct);
       }
     }
   }, [open, expense]);
 
-  function computeSplits(): { userId: number; amount: number }[] | null {
-    const total = parseFloat(amount);
-    if (isNaN(total) || total <= 0) return null;
-
-    if (splitType === "equal") {
-      if (selectedMembers.length === 0) return null;
-      const perPerson = Math.round((total / selectedMembers.length) * 100) / 100;
-      return selectedMembers.map((uid, i) => ({
-        userId: uid,
-        amount: i === 0 ? Math.round((total - perPerson * (selectedMembers.length - 1)) * 100) / 100 : perPerson,
-      }));
-    }
-
-    if (splitType === "exact") {
-      const splits: { userId: number; amount: number }[] = [];
-      let sum = 0;
-      for (const m of members) {
-        const val = parseFloat(exactAmounts[m.id] || "0");
-        if (val > 0) {
-          splits.push({ userId: m.id, amount: Math.round(val * 100) / 100 });
-          sum += val;
-        }
-      }
-      if (Math.abs(sum - total) > 0.02) return null;
-      return splits;
-    }
-
-    if (splitType === "percentage") {
-      const splits: { userId: number; amount: number }[] = [];
-      let totalPct = 0;
-      for (const m of members) {
-        const pct = parseFloat(percentages[m.id] || "0");
-        totalPct += pct;
-        if (pct > 0) {
-          splits.push({ userId: m.id, amount: Math.round((total * pct / 100) * 100) / 100 });
-        }
-      }
-      if (Math.abs(totalPct - 100) > 0.5) return null;
-      return splits;
-    }
-
-    return null;
-  }
-
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!expense) return;
-    const splits = computeSplits();
-    if (!splits) {
-      toast({ title: "Invalid split", description: splitType === "exact" ? "Exact amounts must equal the total." : splitType === "percentage" ? "Percentages must add up to 100%." : "Select at least one member.", variant: "destructive" });
+    let splits;
+    try {
+      if (allocationChanged && !members.some(m => m.id === Number(paidById))) {
+        throw new Error("Choose a current group member as the payer.");
+      }
+      splits = allocationChanged
+        ? formSplits(amount, splitType, selectedMembers, exactAmounts, percentages)
+        : expense.splits.map(s => ({ userId: s.userId, amount: s.amount }));
+    } catch (err) {
+      toast({ title: "Invalid split", description: err instanceof Error ? err.message : "Check the split.", variant: "destructive" });
       return;
     }
     setLoading(true);
     try {
       await apiRequest("PATCH", `/api/expenses/${expense.id}`, {
         description,
-        amount: parseFloat(amount),
+        amount: allocationChanged ? parseFloat(amount) : expense.amount,
         paidById: parseInt(paidById),
         category,
         splitType,
         splits,
+        metadataOnly: !allocationChanged,
         notes: notes || undefined,
       });
       queryClient.invalidateQueries({ queryKey: ["/api/groups", expense.groupId, "expenses"] });
@@ -158,6 +133,9 @@ export function EditExpenseDialog({ open, onOpenChange, expense, members, curren
   const exactSum = Object.values(exactAmounts).reduce((s, v) => s + (parseFloat(v) || 0), 0);
   const pctSum = Object.values(percentages).reduce((s, v) => s + (parseFloat(v) || 0), 0);
 
+  const formerPayer = expense && !members.some(m => m.id === expense.paidById);
+  const hasFormerMembers = formerPayer || expense?.splits.some(s => !members.some(m => m.id === s.userId));
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
@@ -166,6 +144,12 @@ export function EditExpenseDialog({ open, onOpenChange, expense, members, curren
           <DialogDescription>Update the details of this expense.</DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4">
+          {hasFormerMembers && (
+            <p className="text-sm text-muted-foreground">
+              This expense includes a former member. Editing its description, category, or notes keeps every original share.
+              To change the amount, payer, or split, assign the full expense to current members.
+            </p>
+          )}
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-2 col-span-2">
               <Label htmlFor="edit-exp-desc">Description</Label>
@@ -173,15 +157,18 @@ export function EditExpenseDialog({ open, onOpenChange, expense, members, curren
             </div>
             <div className="space-y-2">
               <Label htmlFor="edit-exp-amount">Amount ($)</Label>
-              <Input id="edit-exp-amount" data-testid="input-edit-expense-amount" type="number" step="0.01" min="0.01" placeholder="0.00" value={amount} onChange={e => setAmount(e.target.value)} required />
+              <Input id="edit-exp-amount" data-testid="input-edit-expense-amount" type="number" step="0.01" min="0.01" placeholder="0.00" value={amount} onChange={e => { setAllocationChanged(true); setAmount(e.target.value); }} required />
             </div>
             <div className="space-y-2">
               <Label>Paid by</Label>
-              <Select value={paidById} onValueChange={setPaidById}>
+              <Select value={paidById} onValueChange={value => { setAllocationChanged(true); setPaidById(value); }}>
                 <SelectTrigger data-testid="select-edit-paid-by">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
+                  {formerPayer && expense && (
+                    <SelectItem disabled value={String(expense.paidById)}>Former member</SelectItem>
+                  )}
                   {members.map(m => (
                     <SelectItem key={m.id} value={m.id.toString()}>{m.displayName}</SelectItem>
                   ))}
@@ -210,7 +197,7 @@ export function EditExpenseDialog({ open, onOpenChange, expense, members, curren
 
           <div className="space-y-3">
             <Label>Split Method</Label>
-            <Tabs value={splitType} onValueChange={setSplitType}>
+            <Tabs value={splitType} onValueChange={value => { setAllocationChanged(true); setSplitType(value); }}>
               <TabsList className="w-full">
                 <TabsTrigger value="equal" className="flex-1" data-testid="tab-edit-split-equal">Equal</TabsTrigger>
                 <TabsTrigger value="exact" className="flex-1" data-testid="tab-edit-split-exact">Exact</TabsTrigger>
@@ -230,6 +217,7 @@ export function EditExpenseDialog({ open, onOpenChange, expense, members, curren
                       <Checkbox
                         checked={selectedMembers.includes(m.id)}
                         onCheckedChange={checked => {
+                          setAllocationChanged(true);
                           setSelectedMembers(prev => checked ? [...prev, m.id] : prev.filter(id => id !== m.id));
                         }}
                         data-testid={`checkbox-edit-member-${m.id}`}
@@ -243,7 +231,7 @@ export function EditExpenseDialog({ open, onOpenChange, expense, members, curren
 
               <TabsContent value="exact" className="mt-3">
                 <p className="text-xs text-muted-foreground mb-2">
-                  Enter exact amounts &mdash; Remaining: <span className={Math.abs(exactSum - totalAmount) < 0.02 ? "text-emerald-600 dark:text-emerald-400 font-medium" : "text-red-500 font-medium"}>
+                  Enter exact amounts &mdash; Remaining: <span className={Math.round(exactSum * 100) === Math.round(totalAmount * 100) ? "text-emerald-600 dark:text-emerald-400 font-medium" : "text-red-500 font-medium"}>
                     ${(totalAmount - exactSum).toFixed(2)}
                   </span>
                 </p>
@@ -259,7 +247,7 @@ export function EditExpenseDialog({ open, onOpenChange, expense, members, curren
                         className="w-24 text-right"
                         placeholder="0.00"
                         value={exactAmounts[m.id] || ""}
-                        onChange={e => setExactAmounts(prev => ({ ...prev, [m.id]: e.target.value }))}
+                        onChange={e => { setAllocationChanged(true); setExactAmounts(prev => ({ ...prev, [m.id]: e.target.value })); }}
                         data-testid={`input-edit-exact-${m.id}`}
                       />
                     </div>
@@ -269,8 +257,8 @@ export function EditExpenseDialog({ open, onOpenChange, expense, members, curren
 
               <TabsContent value="percentage" className="mt-3">
                 <p className="text-xs text-muted-foreground mb-2">
-                  Enter percentages &mdash; Total: <span className={Math.abs(pctSum - 100) < 0.5 ? "text-emerald-600 dark:text-emerald-400 font-medium" : "text-red-500 font-medium"}>
-                    {pctSum.toFixed(0)}%
+                  Enter percentages &mdash; Total: <span className={Math.round(pctSum * 100) === 10000 ? "text-emerald-600 dark:text-emerald-400 font-medium" : "text-red-500 font-medium"}>
+                    {Number(pctSum.toFixed(2))}%
                   </span>
                 </p>
                 <div className="space-y-2">
@@ -281,13 +269,13 @@ export function EditExpenseDialog({ open, onOpenChange, expense, members, curren
                       <div className="flex items-center gap-1">
                         <Input
                           type="number"
-                          step="1"
+                          step="0.01"
                           min="0"
                           max="100"
                           className="w-20 text-right"
                           placeholder="0"
                           value={percentages[m.id] || ""}
-                          onChange={e => setPercentages(prev => ({ ...prev, [m.id]: e.target.value }))}
+                          onChange={e => { setAllocationChanged(true); setPercentages(prev => ({ ...prev, [m.id]: e.target.value })); }}
                           data-testid={`input-edit-pct-${m.id}`}
                         />
                         <span className="text-sm text-muted-foreground">%</span>

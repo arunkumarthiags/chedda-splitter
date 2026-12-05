@@ -243,24 +243,34 @@ export default function GroupPage() {
   }
 
   async function removeMember(targetUserId: number) {
-    if (!window.confirm("Remove this member from the group?")) return;
+    if (!window.confirm("Remove this member and replace the group invite code? Existing invitations will need the new code.")) return;
     try {
-      await apiRequest("DELETE", `/api/groups/${groupId}/members/${targetUserId}`);
-      queryClient.invalidateQueries({ queryKey: ["/api/groups", groupId, "members"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/groups", groupId, "balances"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/groups", groupId, "debts"] });
-      toast({ title: "Member removed" });
+      const response = await apiRequest("DELETE", `/api/groups/${groupId}/members/${targetUserId}`);
+      const { inviteCode } = await response.json();
+      if (inviteCode) {
+        queryClient.setQueryData(["/api/groups", groupId], (old: any) => old && { ...old, inviteCode });
+      }
+      queryClient.invalidateQueries({ queryKey: ["/api/groups"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/user/balance"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/activity"] });
+      toast({ title: "Member removed", description: "Use the new invite code for future invitations." });
     } catch (err: any) {
       toast({ title: "Error", description: err.message, variant: "destructive" });
     }
   }
 
   async function leaveGroup() {
-    if (!window.confirm("Are you sure you want to leave this group?")) return;
+    const confirmation = isCreator && (members?.length ?? 0) > 1
+      ? "Leave this group and transfer ownership to the longest-standing remaining member?"
+      : "Are you sure you want to leave this group?";
+    if (!window.confirm(confirmation)) return;
     try {
       await apiRequest("POST", `/api/groups/${groupId}/leave`);
-      queryClient.invalidateQueries({ queryKey: ["/api/groups"] });
       setLocation("/");
+      queryClient.removeQueries({ queryKey: ["/api/groups", groupId] });
+      queryClient.invalidateQueries({ queryKey: ["/api/groups"], exact: true });
+      queryClient.invalidateQueries({ queryKey: ["/api/user/balance"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/activity"] });
     } catch (err: any) {
       toast({ title: "Error", description: err.message, variant: "destructive" });
     }
@@ -545,7 +555,7 @@ export default function GroupPage() {
                   {balances?.map((b: any) => (
                     <div key={b.userId} className="px-4 py-3 flex items-center gap-3" data-testid={`balance-${b.userId}`}>
                       <UserAvatar name={b.displayName} color={b.avatarColor} size="sm" />
-                      <span className="text-sm font-medium flex-1">{b.displayName}</span>
+                      <span className="text-sm font-medium flex-1">{b.displayName}{b.isCurrentMember === false ? " (former member)" : ""}</span>
                       <span className={`text-sm font-bold ${b.amount > 0 ? "text-emerald-600 dark:text-emerald-400" : b.amount < 0 ? "text-red-500" : "text-muted-foreground"}`}>
                         {b.amount > 0 ? "+" : b.amount < 0 ? "-" : ""}${Math.abs(b.amount).toFixed(2)}
                       </span>
@@ -555,6 +565,9 @@ export default function GroupPage() {
               </Card>
             </div>
 
+            {balances?.some((b: any) => b.isCurrentMember === false) && (
+              <p className="text-sm text-muted-foreground">Invite a former member back to record a settlement with them.</p>
+            )}
             {debts && debts.length > 0 && (
               <div>
                 <h3 className="text-sm font-semibold text-muted-foreground mb-3">Who Owes Whom</h3>
@@ -583,7 +596,7 @@ export default function GroupPage() {
               </div>
             )}
 
-            {(!debts || debts.length === 0) && balances && balances.length > 0 && (
+            {(!debts || debts.length === 0) && balances && balances.length > 0 && balances.every((b: any) => b.amount === 0) && (
               <Card>
                 <CardContent className="py-8 text-center">
                   <div className="w-12 h-12 rounded-full bg-emerald-500/10 flex items-center justify-center mx-auto mb-3">
@@ -676,7 +689,7 @@ export default function GroupPage() {
                       <p className="text-xs text-muted-foreground">@{m.user.username}</p>
                     </div>
                     {m.user.id === group?.createdBy && (
-                      <Badge variant="secondary" className="text-xs">Creator</Badge>
+                      <Badge variant="secondary" className="text-xs">Owner</Badge>
                     )}
                     {isCreator && m.user.id !== user?.id && (
                       <Button
@@ -716,6 +729,7 @@ export default function GroupPage() {
 
           {/* Audit tab */}
           <TabsContent value="audit" className="mt-4">
+            <p className="mb-3 text-sm text-muted-foreground">Group members can edit or delete expenses and record or delete payments on someone else’s behalf.</p>
             {auditLogs && auditLogs.length > 0 ? (
               <Card>
                 <CardContent className="p-0 divide-y">
@@ -773,7 +787,8 @@ export default function GroupPage() {
             groupId={groupId}
             members={members.map((m: any) => m.user)}
             currentUserId={user?.id || 0}
-            debts={debts || []}
+            debts={(debts || []).filter((d: any) => members.some((m: any) => m.userId === d.fromUserId)
+              && members.some((m: any) => m.userId === d.toUserId))}
           />
         </>
       )}

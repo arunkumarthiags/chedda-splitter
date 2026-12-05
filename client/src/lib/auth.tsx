@@ -19,7 +19,7 @@ type AuthContextType = {
   register: (username: string, password: string, displayName: string, email: string) => Promise<void>;
   logout: () => Promise<void>;
   forgotPassword: (email: string) => Promise<string>;
-  resetPassword: (token: string, newPassword: string) => Promise<void>;
+  resetPassword: (email: string, code: string, newPassword: string) => Promise<void>;
 };
 
 const AuthContext = createContext<AuthContextType | null>(null);
@@ -78,8 +78,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return data.message;
   }, []);
 
-  const resetPassword = useCallback(async (token: string, newPassword: string): Promise<void> => {
-    const res = await apiRequest("POST", "/api/auth/reset-password", { token, newPassword });
+  const resetPassword = useCallback(async (email: string, code: string, newPassword: string): Promise<void> => {
+    const res = await apiRequest("POST", "/api/auth/reset-password", { email, code, newPassword });
     if (!res.ok) {
       const data = await res.json();
       throw new Error(data.message || "Failed to reset password");

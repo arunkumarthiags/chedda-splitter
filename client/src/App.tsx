@@ -22,9 +22,10 @@ function parseHashParams(hash: string): URLSearchParams {
   return new URLSearchParams(hash.startsWith("#") ? hash.slice(1) : hash);
 }
 
-function ResetPasswordPage({ token }: { token: string }) {
+function ResetPasswordPage({ code }: { code: string }) {
   const { resetPassword } = useAuth();
   const { toast } = useToast();
+  const [email, setEmail] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -38,9 +39,9 @@ function ResetPasswordPage({ token }: { token: string }) {
     }
     setLoading(true);
     try {
-      await resetPassword(token, newPassword);
+      await resetPassword(email, code, newPassword);
       setDone(true);
-      // Clear the recovery hash so the user can navigate normally
+      // Clear the one-time code so the user can navigate normally
       window.history.replaceState(null, "", window.location.pathname);
     } catch (err: any) {
       toast({
@@ -81,6 +82,11 @@ function ResetPasswordPage({ token }: { token: string }) {
         <CardContent>
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="space-y-2">
+              <Label htmlFor="recoveryEmail">Account email</Label>
+              <Input id="recoveryEmail" type="email" autoComplete="email" required
+                value={email} onChange={e => setEmail(e.target.value)} />
+            </div>
+            <div className="space-y-2">
               <Label htmlFor="newPassword">New password</Label>
               <Input
                 id="newPassword"
@@ -109,6 +115,7 @@ function ResetPasswordPage({ token }: { token: string }) {
               {!loading && <ArrowRight className="w-4 h-4" />}
             </Button>
           </form>
+          <a className="block mt-4 text-center text-sm underline" href="?forgot=1">Request a fresh reset link</a>
         </CardContent>
       </Card>
     </div>
@@ -118,14 +125,15 @@ function ResetPasswordPage({ token }: { token: string }) {
 function AppContent() {
   const { user, isLoading } = useAuth();
 
-  // Intercept Supabase password reset redirect.
-  // Supabase appends: #access_token=XXX&type=recovery to the redirectTo URL.
-  const hashParams = parseHashParams(window.location.hash);
-  if (hashParams.get("type") === "recovery") {
-    const token = hashParams.get("access_token");
-    if (token) {
-      return <ResetPasswordPage token={token} />;
-    }
+  const query = new URLSearchParams(window.location.search);
+  const code = query.get("code");
+  if (code) return <ResetPasswordPage code={code} />;
+
+  // Supabase links issued before the PKCE rollout carry an implicit session.
+  // Offer a new email instead of accepting that session as recovery proof.
+  const hash = parseHashParams(window.location.hash);
+  if (hash.get("type") === "recovery" || hash.has("error_code") || query.has("error_code") || query.get("forgot") === "1") {
+    return <AuthPage startRecovery />;
   }
 
   if (isLoading) {
