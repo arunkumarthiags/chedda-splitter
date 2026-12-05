@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { once } from "node:events";
 import { createServer, request as forward } from "node:http";
 import { after, before, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import express from "express";
 
-// These hosts and the shared example key are only for the disposable CI services.
+// Only connect to the disposable runner-local services.
 const appUrl = "http://127.0.0.1:5800";
 const providerUrl = "http://127.0.0.1:9999";
 const databaseUrl = new URL(process.env.CHEDDA_TEST_DATABASE_URL ?? "about:blank");
@@ -19,7 +20,14 @@ process.env.DATABASE_URL = databaseUrl.href;
 process.env.NODE_ENV = "test";
 process.env.APP_URL = appUrl;
 process.env.SUPABASE_URL = appUrl;
-process.env.SUPABASE_SERVICE_ROLE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyAgCiAgICAicm9sZSI6ICJzZXJ2aWNlX3JvbGUiLAogICAgImlzcyI6ICJzdXBhYmFzZS1kZW1vIiwKICAgICJpYXQiOiAxNjQxNzY5MjAwLAogICAgImV4cCI6IDE3OTk1MzU2MDAKfQ.DaYlNEoUrrEn2Ig7tqibS-PHK5vgusbcbo7X36XVt4Q";
+// Issue the local Auth admin credential for this job only.
+const secret = process.env.CHEDDA_TEST_JWT_SECRET;
+assert.match(secret ?? "", /^[a-f0-9]{64}$/);
+const encode = value => Buffer.from(JSON.stringify(value)).toString("base64url");
+const header = encode({ alg: "HS256", typ: "JWT" });
+const claims = encode({ role: "service_role", iss: "chedda-test", exp: Math.floor(Date.now() / 1000) + 900 });
+const signature = createHmac("sha256", secret).update(header + "." + claims).digest("base64url");
+process.env.SUPABASE_SERVICE_ROLE_KEY = [header, claims, signature].join(".");
 
 const { registerRoutes } = await import("../server/routes.ts");
 const app = express();

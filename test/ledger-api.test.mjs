@@ -209,3 +209,14 @@ test("recovery uses the latest successfully mailed PKCE challenge once", async t
   const pending = await sql`select user_id from chedda_private.password_recovery where user_id = ${account.id}`;
   assert.equal(pending.length, 0);
 });
+
+test("the last owner can rejoin an empty group and manage it again", async () => {
+  const { owner, guest, group, path } = await trip();
+  await request(guest, "POST", path + "/leave");
+  await request(owner, "POST", path + "/leave");
+  await request(owner, "GET", path, undefined, 403);
+  await request(guest, "POST", "/groups/join", { inviteCode: group.inviteCode });
+  await request(owner, "POST", "/groups/join", { inviteCode: group.inviteCode });
+  assert.equal((await request(owner, "GET", path)).createdBy, owner.id);
+  await request(owner, "DELETE", path + "/members/" + guest.id);
+});
