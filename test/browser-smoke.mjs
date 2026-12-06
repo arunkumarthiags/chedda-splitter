@@ -95,6 +95,8 @@ test("a trip can be created, edited and partially settled in Chrome", { timeout:
   t.after(() => browser.close());
   const page = await browser.newPage({ ignoreHTTPSErrors: true });
   page.setDefaultTimeout(10000);
+  const requestedPaths = new Set();
+  page.on("request", request => requestedPaths.add(new URL(request.url()).pathname));
   const byId = (id) => page.getByTestId(id);
   // Use keyboard navigation and check real layout at desktop and phone widths.
   await mkdir("appearance-previews", { recursive: true });
@@ -118,6 +120,16 @@ test("a trip can be created, edited and partially settled in Chrome", { timeout:
   }
   await page.goto(origin);
   await page.getByRole("heading", { name: "Welcome back." }).waitFor();
+  assert.ok(!requestedPaths.has("/api/auth/me"), "A new visitor should not wait for session restoration");
+  assert.ok(![...requestedPaths].some(p => /\/(dashboard|group|SpendingChart)-.*\.js$/.test(p)));
+  const entryPath = [...requestedPaths].find(p => /\/assets\/index-.*\.js$/.test(p));
+  assert.ok(entryPath);
+  const entry = await page.request.get(origin + entryPath, { headers: { "Accept-Encoding": "gzip" } });
+  assert.equal(entry.headers()["content-encoding"], "gzip");
+  assert.match(entry.headers()["cache-control"], /immutable/);
+  assert.doesNotMatch((await page.request.get(origin)).headers()["cache-control"] ?? "", /immutable/);
+  assert.equal((await page.request.get(origin + "/assets/missing-old-build.js")).status(), 404);
+
   await checkAccessibility(".auth-shell");
   await page.screenshot({ path: "appearance-previews/sign-in-desktop.png", fullPage: true });
   await page.setViewportSize({ width: 320, height: 760 });
@@ -172,6 +184,17 @@ test("a trip can be created, edited and partially settled in Chrome", { timeout:
   await byId("input-edit-expense-amount").fill("24.00");
   await byId("button-confirm-edit-expense").click();
   await page.getByTestId(/^card-expense-/).getByText(description + " edited", { exact: true }).waitFor();
+  assert.ok(!requestedPaths.has(`/api/groups/${group.id}/audit`));
+  assert.ok(!requestedPaths.has(`/api/groups/${group.id}/debts`));
+  assert.ok(![...requestedPaths].some(p => p.includes("/SpendingChart-")));
+  await byId("tab-stats").click();
+  await page.locator(".recharts-pie").waitFor();
+  assert.ok([...requestedPaths].some(p => p.includes("/SpendingChart-")));
+  await byId("tab-audit").click();
+  await page.getByRole("tabpanel", { name: "Audit" }).getByText(/expense/i).last().waitFor();
+  await page.waitForFunction(() => document.querySelector('[role="tabpanel"][data-state="active"] .divide-y'));
+  assert.ok(requestedPaths.has(`/api/groups/${group.id}/audit`));
+  await byId("tab-expenses").click();
   await byId("button-settle-up").click();
   await byId("suggested-debt-0").click();
   assert.equal(await byId("input-settle-amount").inputValue(), "12.00");
@@ -250,6 +273,19 @@ test("a trip can be created, edited and partially settled in Chrome", { timeout:
   await page.goto(origin + "/?code=fixture-recovery-code");
   await page.getByRole("button", { name: "Reset my password" }).click();
   await page.locator("#recoveryEmail").waitFor();
+  // An older browser holding only its legacy token must still restore its session.
+  const legacy = await browser.newContext({ ignoreHTTPSErrors: true });
+  try {
+    await legacy.addInitScript(token => localStorage.setItem("splittrip_token", token), token);
+    const existingUser = await legacy.newPage();
+    await existingUser.goto(origin);
+    await existingUser.getByTestId("button-create-group").waitFor();
+    assert.equal(await existingUser.evaluate(() => localStorage.getItem("splittrip_token")), null);
+    assert.ok((await legacy.cookies(origin)).some(cookie => cookie.name === "__Host-chedda_session"));
+  } finally {
+    await legacy.close();
+  }
+
   assert.match(logs, /POST \/api\/auth\/login 200/);
   assert.match(logs, /POST \/api\/groups\/:id\/settlements 200/);
   for (const privateValue of [token, password, group.invite_code, description]) {

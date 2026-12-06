@@ -1,4 +1,4 @@
-import { useState, useRef, useMemo } from "react";
+import { lazy, Suspense, useState, useRef, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useRoute, Link, useLocation } from "wouter";
 import { useAuth } from "@/lib/auth";
@@ -24,7 +24,9 @@ import {
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer } from "recharts";
+import UnavailableView from "@/components/UnavailableView";
+
+const SpendingChart = lazy(() => import("@/components/SpendingChart").catch(() => ({ default: UnavailableView })));
 
 const expenseCategoryIcons: Record<string, React.ReactNode> = {
   food: <Utensils className="w-4 h-4" />,
@@ -58,6 +60,7 @@ export default function GroupPage() {
   const { user } = useAuth();
   const { toast } = useToast();
 
+  const [activeTab, setActiveTab] = useState("expenses");
   const [expenseOpen, setExpenseOpen] = useState(false);
   const [settleOpen, setSettleOpen] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
@@ -98,10 +101,10 @@ export default function GroupPage() {
     enabled: groupId > 0,
   });
 
-  const { data: debts } = useQuery<any[]>({
+  const { data: debts, isLoading: debtsLoading, isError: debtsError } = useQuery<any[]>({
     queryKey: ["/api/groups", groupId, "debts"],
     queryFn: getQueryFn({ on401: "throw" }),
-    enabled: groupId > 0,
+    enabled: groupId > 0 && (activeTab === "balances" || settleOpen),
   });
 
   const { data: settlements } = useQuery<any[]>({
@@ -110,14 +113,14 @@ export default function GroupPage() {
     enabled: groupId > 0,
   });
 
-  const { data: auditLogs } = useQuery<any[]>({
+  const { data: auditLogs, isLoading: auditLoading, isError: auditError } = useQuery<any[]>({
     queryKey: ["/api/groups", groupId, "audit"],
     queryFn: getQueryFn({ on401: "throw" }),
-    enabled: groupId > 0,
+    enabled: groupId > 0 && activeTab === "audit",
   });
 
   const myBalance = balances?.find((b: any) => b.userId === user?.id);
-  const totalGroupSpend = expenses?.reduce((sum: number, e: any) => sum + e.amount, 0) || 0;
+  const totalGroupSpend = useMemo(() => expenses?.reduce((sum, expense) => sum + expense.amount, 0) ?? 0, [expenses]);
   const isCreator = user?.id === group?.createdBy;
 
   // Filtered + sorted expenses
@@ -144,14 +147,15 @@ export default function GroupPage() {
 
   // Stats chart data
   const chartData = useMemo(() => {
+    if (activeTab !== "stats") return [];
     const totals: Record<string, number> = {};
     for (const e of expenses || []) {
       totals[e.category] = (totals[e.category] || 0) + e.amount;
     }
     return Object.entries(totals)
-      .map(([name, value]) => ({ name, value: Math.round(value * 100) / 100 }))
+      .map(([name, value]) => ({ name, value: Math.round(value * 100) / 100, fill: CATEGORY_COLORS[name] || "#94a3b8" }))
       .sort((a, b) => b.value - a.value);
-  }, [expenses]);
+  }, [expenses, activeTab]);
 
   function copyInviteCode() {
     if (group?.inviteCode) {
@@ -397,7 +401,7 @@ export default function GroupPage() {
         </div>
 
         {/* Tabs */}
-        <Tabs defaultValue="expenses">
+        <Tabs value={activeTab} onValueChange={setActiveTab}>
           <TabsList aria-label="Group sections" className="group-tabs w-full">
             <TabsTrigger value="expenses" className="flex-1" data-testid="tab-expenses">Expenses</TabsTrigger>
             <TabsTrigger value="balances" className="flex-1" data-testid="tab-balances">Balances</TabsTrigger>
@@ -585,6 +589,8 @@ export default function GroupPage() {
             {balances?.some((b: any) => b.isCurrentMember === false) && (
               <p className="text-sm text-muted-foreground">Use Settle Up to record a payment against a former member’s outstanding balance.</p>
             )}
+            {debtsLoading && <p role="status" className="text-sm text-muted-foreground">Loading suggested payments…</p>}
+            {debtsError && <p role="alert">Suggested payments could not be loaded.</p>}
             {debts && debts.length > 0 && (
               <div>
                 <h3 className="text-sm font-semibold text-muted-foreground mb-3">Who Owes Whom</h3>
@@ -613,7 +619,7 @@ export default function GroupPage() {
               </div>
             )}
 
-            {(!debts || debts.length === 0) && balances && balances.length > 0 && balances.every((b: any) => b.amount === 0) && (
+            {debts?.length === 0 && balances && balances.length > 0 && balances.every((b: any) => b.amount === 0) && (
               <Card>
                 <CardContent className="py-8 text-center">
                   <div className="w-12 h-12 rounded-full bg-emerald-500/10 flex items-center justify-center mx-auto mb-3">
@@ -640,34 +646,16 @@ export default function GroupPage() {
                 <Card>
                   <CardContent className="pt-4 pb-2">
                     <p className="text-sm font-semibold text-muted-foreground mb-4 text-center">Spending by Category</p>
-                    <ResponsiveContainer width="100%" height={200}>
-                      <PieChart>
-                        <Pie
-                          data={chartData}
-                          cx="50%"
-                          cy="50%"
-                          innerRadius={55}
-                          outerRadius={85}
-                          paddingAngle={2}
-                          dataKey="value"
-                        >
-                          {chartData.map((entry, index) => (
-                            <Cell key={index} fill={CATEGORY_COLORS[entry.name] || "#94a3b8"} />
-                          ))}
-                        </Pie>
-                        <Tooltip
-                          formatter={(value: number | string) => [`$${Number(value).toFixed(2)}`, ""]}
-                          labelFormatter={() => ""}
-                        />
-                      </PieChart>
-                    </ResponsiveContainer>
+                    <Suspense fallback={<Skeleton className="h-[200px] w-full" aria-label="Loading spending chart" />}>
+                      <SpendingChart data={chartData} />
+                    </Suspense>
 
                     <div className="mt-2 space-y-2">
                       {chartData.map((entry) => {
                         const pct = totalGroupSpend > 0 ? ((entry.value / totalGroupSpend) * 100).toFixed(1) : "0.0";
                         return (
                           <div key={entry.name} className="flex items-center gap-3 px-2 py-1.5 rounded-lg hover:bg-muted/50" data-testid={`stat-${entry.name}`}>
-                            <div className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: CATEGORY_COLORS[entry.name] || "#94a3b8" }} />
+                            <div className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: entry.fill }} />
                             <div className="p-1 rounded bg-muted shrink-0">
                               {expenseCategoryIcons[entry.name] || expenseCategoryIcons.general}
                             </div>
@@ -754,7 +742,11 @@ export default function GroupPage() {
           {/* Audit tab */}
           <TabsContent value="audit" className="mt-4">
             <p className="mb-3 text-sm text-muted-foreground">Group members can edit or delete expenses and record or delete payments on someone else’s behalf.</p>
-            {auditLogs && auditLogs.length > 0 ? (
+            {auditLoading ? (
+              <p role="status" className="text-sm text-muted-foreground">Loading audit history…</p>
+            ) : auditError ? (
+              <p role="alert">Audit history could not be loaded.</p>
+            ) : auditLogs && auditLogs.length > 0 ? (
               <Card>
                 <CardContent className="p-0 divide-y">
                   {auditLogs.map((log: any) => (
@@ -817,6 +809,8 @@ export default function GroupPage() {
             ]}
             currentUserId={user?.id || 0}
             debts={debts ?? []}
+            loadingDebts={debtsLoading}
+            debtsError={debtsError}
           />
         </>
       )}
