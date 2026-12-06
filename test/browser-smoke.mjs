@@ -4,7 +4,8 @@ import { mkdir, readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { createServer } from "node:http";
+import { createServer, request } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
 import postgres from "postgres";
@@ -50,7 +51,24 @@ test("a trip can be created, edited and partially settled in Chrome", { timeout:
   provider.listen(0, "127.0.0.1");
   await once(provider, "listening");
   t.after(() => { provider.closeAllConnections(); return new Promise(resolve => provider.close(resolve)); });
-  const origin = "http://127.0.0.1:5039";
+  // Railway terminates HTTPS before forwarding to Express. Mirror that boundary
+  // so Chrome exercises the production Secure, host-only session cookies.
+  const upstream = "http://127.0.0.1:5039";
+  const edge = createHttpsServer({
+    key: await readFile(process.env.BROWSER_TEST_TLS_KEY),
+    cert: await readFile(process.env.BROWSER_TEST_TLS_CERT),
+  }, (req, res) => {
+    const outgoing = request(new URL(req.url, upstream), { method: req.method, headers: req.headers }, reply => {
+      res.writeHead(reply.statusCode, reply.headers);
+      reply.pipe(res);
+    });
+    outgoing.on("error", () => res.destroy());
+    req.pipe(outgoing);
+  });
+  edge.listen(0, "127.0.0.1");
+  await once(edge, "listening");
+  t.after(() => { edge.closeAllConnections(); return new Promise(resolve => edge.close(resolve)); });
+  const origin = "https://127.0.0.1:" + edge.address().port;
   const app = spawn(process.execPath, ["dist/index.cjs"], {
     env: { ...process.env, NODE_ENV: "production", PORT: "5039", APP_URL: origin,
       DATABASE_URL: target.href, SUPABASE_URL: "http://127.0.0.1:" + provider.address().port,
@@ -68,14 +86,14 @@ test("a trip can be created, edited and partially settled in Chrome", { timeout:
   app.stderr.on("data", data => { logs += data; });
   for (let i = 0; i < 100; i++) {
     assert.equal(app.exitCode, null, "Production server terminated during startup");
-    if (await fetch(origin).then(r => r.ok, () => false)) break;
+    if (await fetch(upstream + "/api/health/ready").then(r => r.ok, () => false)) break;
     await delay(100);
   }
 
   const { chromium } = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright-core");
   const browser = await chromium.launch({ channel: "chrome", headless: true });
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await browser.newPage({ ignoreHTTPSErrors: true });
   page.setDefaultTimeout(10000);
   const byId = (id) => page.getByTestId(id);
   await page.goto(origin);

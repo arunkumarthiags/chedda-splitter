@@ -65,6 +65,7 @@ jobs:
           PGSSLMODE=require psql "$CHEDDA_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -c 'SELECT 1'
           node --import tsx --test test/postgres-tls.test.mjs
           npm install --prefix "$RUNNER_TEMP/chedda-browser" --no-save --no-package-lock --ignore-scripts --no-audit --no-fund playwright-core@1.58.2 axe-core@4.10.3
+          export BROWSER_TEST_TLS_KEY="$certs/server.key" BROWSER_TEST_TLS_CERT="$certs/server.crt"
           AXE_SCRIPT="$RUNNER_TEMP/chedda-browser/node_modules/axe-core/axe.min.js" PLAYWRIGHT_MODULE="$RUNNER_TEMP/chedda-browser/node_modules/playwright-core/index.mjs" node --test test/browser-smoke.mjs
       - name: Save appearance previews
         uses: actions/upload-artifact@v4
