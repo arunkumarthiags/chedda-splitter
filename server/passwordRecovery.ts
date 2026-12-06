@@ -2,19 +2,7 @@ import { randomBytes, createHash } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { db } from "./storage";
 
-async function authRequest(path: string, body: object, accessToken?: string, method = "POST") {
-  const url = new URL("/auth/v1/" + path, process.env.SUPABASE_URL!);
-  return fetch(url, {
-    method,
-    headers: {
-      apikey: process.env.SUPABASE_SERVICE_ROLE_KEY!,
-      ...(accessToken && { Authorization: "Bearer " + accessToken }),
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(8000),
-  });
-}
+import { authRequest } from "./supabase";
 
 export async function sendRecoveryEmail(email: string, appUrl: string) {
   await db.transaction(async tx => {

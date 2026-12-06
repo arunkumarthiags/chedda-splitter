@@ -1,12 +1,16 @@
-import { quoteCsvText } from "./csv";
+import { streamCsv, streamJson } from "./streamLedger";
 import type { Express, Request, Response, NextFunction } from "express";
 import type { Server } from "http";
-import rateLimit from "express-rate-limit";
+import { registerLimits, completeSignupLimits, loginLimits, forgotPasswordLimits, resetPasswordLimits, changePasswordLimits } from "./authLimits";
 import { expenseSplits, LedgerError, memberId, positiveAmount } from "@shared/ledger";
-import { MembershipError, storage } from "./storage";
+import { ledgerReads, MembershipError, storage } from "./storage";
 import { finishRecovery, sendRecoveryEmail } from "./passwordRecovery";
-import { supabase } from "./supabase";
-import type { User } from "@shared/schema";
+import { supabase, authRequest } from "./supabase";
+import { clearBrowserSession, sessionToken, setBrowserSession, wantsBrowserSession } from "./browserSession";
+import { issueAppToken, readAppToken } from "./appToken";
+import { checkNewPassword, PasswordPolicyError } from "./passwordPolicy";
+import { finishSignup, sendSignupEmail, SignupError } from "./signup";
+import { insertGroupSchema, type User } from "@shared/schema";
 
 declare global {
   namespace Express {
@@ -17,22 +21,20 @@ declare global {
 }
 
 function toSafeUser(user: User) {
-  const { password: _p, authId: _a, ...safe } = user;
-  return safe;
+  return { id: user.id, username: user.username, email: user.email, displayName: user.displayName, avatarColor: user.avatarColor };
 }
 
 async function requireAuth(req: Request, res: Response, next: NextFunction) {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith("Bearer ")) {
-    return res.status(401).json({ message: "Not authenticated" });
-  }
-  const token = authHeader.slice(7);
-  const { data, error } = await supabase.auth.getUser(token);
+  const token = sessionToken(req);
+  if (!token) return res.status(401).json({ message: "Not authenticated" });
+  const session = readAppToken(token);
+  if (!session) return res.status(401).json({ message: "Not authenticated" });
+  const { data, error } = await supabase.auth.getUser(session.providerToken);
   if (error || !data.user) {
     return res.status(401).json({ message: "Not authenticated" });
   }
   const dbUser = await storage.getUserByAuthId(data.user.id);
-  if (!dbUser) {
+  if (!dbUser || (dbUser.requireAppSession && !session.appIssued)) {
     return res.status(401).json({ message: "Not authenticated" });
   }
   req.user = dbUser;
@@ -53,111 +55,64 @@ function expenseAllocation(input: any) {
   return { amount, paidById, splitType, splits: expenseSplits(amount, splitType, input.splits) };
 }
 
+function normalizeEmail(value: unknown): string | undefined {
+  if (typeof value !== "string") return;
+  const email = value.trim().toLowerCase();
+  return email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : undefined;
+}
+
 const USERNAME_REGEX = /^[a-zA-Z0-9_]+$/;
-
-// Rate limiters
-const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 10,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { message: "Too many attempts, please try again later" },
-});
-
-const resetPasswordLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 20,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { message: "Too many reset attempts, please try again later" },
-});
-
-const forgotPasswordLimiter = rateLimit({
-  windowMs: 60 * 60 * 1000, // 1 hour
-  max: 5,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { message: "Too many password reset requests, please try again later" },
-});
 
 export async function registerRoutes(
   httpServer: Server,
   app: Express
 ): Promise<Server> {
+  app.use("/api", (_req, res, next) => {
+    res.setHeader("Cache-Control", "private, no-store");
+    next();
+  });
   // === AUTH ROUTES ===
-  app.post("/api/auth/register", authLimiter, async (req, res) => {
+  app.post("/api/auth/register", ...registerLimits, async (req: Request, res: Response) => {
     try {
-      const { username: rawUsername, password, displayName, email } = req.body;
-      const username = typeof rawUsername === "string" ? rawUsername.trim().toLowerCase() : rawUsername;
-      if (!username || !password || !displayName || !email) {
-        return res.status(400).json({ message: "All fields are required" });
+      const email = normalizeEmail(req.body?.email);
+      if (!email) return res.status(400).json({ message: "Enter a valid email address." });
+      if (!process.env.APP_URL) return res.status(503).json({ message: "Confirmation email is unavailable." });
+      await sendSignupEmail(email, process.env.APP_URL);
+      if (req.body.password !== undefined) {
+        return res.status(409).json({ message: "Check your email to finish signing up, then refresh CheddaSplit to sign in." });
       }
-      if (username.length < 3 || username.length > 20) {
-        return res.status(400).json({ message: "Username must be 3–20 characters" });
-      }
-      if (!USERNAME_REGEX.test(username)) {
-        return res.status(400).json({ message: "Username may only contain letters, numbers, and underscores" });
-      }
-      if (password.length < 8) {
-        return res.status(400).json({ message: "Password must be at least 8 characters" });
-      }
-
-      const existing = await storage.getUserByUsername(username);
-      if (existing) {
-        return res.status(400).json({ message: "Username already taken" });
-      }
-
-      let authData, createError;
-      try {
-        ({ data: authData, error: createError } = await supabase.auth.admin.createUser({
-          email,
-          password,
-          email_confirm: true,
-        }));
-      } catch (err: any) {
-        console.error("Supabase admin.createUser threw");
-        return res.status(500).json({ message: "Could not reach authentication service. Please try again." });
-      }
-
-      if (createError || !authData?.user) {
-        console.error("Supabase createUser error");
-        return res.status(400).json({ message: createError?.message || "Failed to create account" });
-      }
-
-      let user;
-      try {
-        user = await storage.createUser({
-          username,
-          password: "",
-          displayName,
-          email,
-          authId: authData.user.id,
-        });
-      } catch (err: any) {
-        console.error("DB createUser error");
-        // Clean up the Supabase user since the DB insert failed
-        await supabase.auth.admin.deleteUser(authData.user.id).catch(() => {});
-        return res.status(500).json({ message: "Failed to save account. Please try again." });
-      }
-
-      const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({
-        email,
-        password,
-      });
-
-      if (signInError || !signInData.session) {
-        console.error("Supabase signIn after register error");
-        return res.status(500).json({ message: "Account created — please sign in manually." });
-      }
-
-      return res.json({ ...toSafeUser(user), token: signInData.session.access_token });
-    } catch (err: any) {
-      console.error("Register unexpected error");
-      return res.status(500).json({ message: "Something went wrong" });
+      return res.status(202).json({ message: "Check your inbox for a signup link. Existing users can sign in or reset their password." });
+    } catch (error) {
+      if (error instanceof SignupError) return res.status(error.status).json({ message: error.message });
+      console.error("Signup email request failed");
+      return res.status(503).json({ message: "Confirmation email is temporarily unavailable. Please try again." });
     }
   });
 
-  app.post("/api/auth/login", authLimiter, async (req, res) => {
+  app.post("/api/auth/complete-signup", ...completeSignupLimits, async (req: Request, res: Response) => {
+    try {
+      const email = normalizeEmail(req.body?.email);
+      const { code, password } = req.body ?? {};
+      const username = typeof req.body?.username === "string" ? req.body.username.trim().toLowerCase() : "";
+      const displayName = typeof req.body?.displayName === "string" ? req.body.displayName.trim() : "";
+      if (!email || typeof code !== "string" || !code || code.length > 256) {
+        return res.status(400).json({ message: "Open your signup link and enter the email address it was sent to." });
+      }
+      if (!USERNAME_REGEX.test(username) || username.length < 3 || username.length > 20) {
+        return res.status(400).json({ message: "Choose a username of 3–20 letters, numbers or underscores." });
+      }
+      if (!displayName || displayName.length > 100) return res.status(400).json({ message: "Enter a display name of up to 100 characters." });
+      await checkNewPassword(password);
+      await finishSignup(email, code, username, displayName, password);
+      return res.status(201).json({ message: "Account created. Sign in with your username and password." });
+    } catch (error) {
+      if (error instanceof SignupError || error instanceof PasswordPolicyError) return res.status(error.status).json({ message: error.message });
+      console.error("Signup completion failed");
+      return res.status(500).json({ message: "Unable to complete signup. Request a fresh link and try again." });
+    }
+  });
+
+  app.post("/api/auth/login", ...loginLimits, async (req: Request, res: Response) => {
     try {
       const { username: rawUsername, password } = req.body;
       const username = typeof rawUsername === "string" ? rawUsername.trim().toLowerCase() : rawUsername;
@@ -170,29 +125,36 @@ export async function registerRoutes(
         return res.status(401).json({ message: "Invalid credentials" });
       }
 
-      const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({
-        email: dbUser.email,
-        password,
-      });
-
-      if (signInError || !signInData.session) {
+      const reply = await authRequest("token?grant_type=password", { email: dbUser.email, password });
+      const session = reply.ok ? await reply.json() : null;
+      if (!session?.access_token || session.user?.id !== dbUser.authId) {
         return res.status(401).json({ message: "Invalid credentials" });
       }
-
-      return res.json({ ...toSafeUser(dbUser), token: signInData.session.access_token });
+      const token = issueAppToken(session.access_token);
+      if (wantsBrowserSession(req)) {
+        setBrowserSession(res, token);
+        return res.json(toSafeUser(dbUser));
+      }
+      return res.json({ ...toSafeUser(dbUser), token });
     } catch (err: any) {
       console.error("Login error");
       return res.status(500).json({ message: "Something went wrong" });
     }
   });
 
-  app.post("/api/auth/logout", async (req, res) => {
+  // Upgrade tokens held by browsers using the previous release without requiring a new login.
+  app.post("/api/auth/browser-session", requireAuth, (req, res) => {
+    if (!wantsBrowserSession(req) || !req.get("Authorization")?.startsWith("Bearer ")) return res.sendStatus(400);
+    setBrowserSession(res, sessionToken(req)!);
+    return res.json(toSafeUser(req.user!));
+  });
+
+  app.post("/api/auth/logout", async (req: Request, res: Response) => {
     try {
-      const authHeader = req.headers.authorization;
-      if (authHeader?.startsWith("Bearer ")) {
-        const token = authHeader.slice(7);
-        await supabase.auth.admin.signOut(token);
-      }
+      const token = sessionToken(req);
+      if (wantsBrowserSession(req)) clearBrowserSession(res);
+      const session = token ? readAppToken(token) : null;
+      if (session) await supabase.auth.admin.signOut(session.providerToken, "local");
     } catch (err) {
       console.error("Logout signOut error");
     }
@@ -203,7 +165,7 @@ export async function registerRoutes(
     return res.json(toSafeUser(req.user!));
   });
 
-  app.post("/api/auth/forgot-password", forgotPasswordLimiter, async (req, res) => {
+  app.post("/api/auth/forgot-password", ...forgotPasswordLimits, async (req: Request, res: Response) => {
     try {
       const { email } = req.body;
       if (typeof email !== "string" || !email.trim()) {
@@ -223,26 +185,25 @@ export async function registerRoutes(
     }
   });
 
-  app.post("/api/auth/reset-password", resetPasswordLimiter, async (req, res) => {
+  app.post("/api/auth/reset-password", ...resetPasswordLimits, async (req: Request, res: Response) => {
     try {
       const { email, code, newPassword } = req.body;
       if (typeof email !== "string" || !email.trim() || typeof code !== "string" || !code) {
         return res.status(400).json({ message: "Request a new password reset email and open its link." });
       }
-      if (typeof newPassword !== "string" || newPassword.length < 8) {
-        return res.status(400).json({ message: "Password must be at least 8 characters" });
-      }
+      await checkNewPassword(newPassword);
       if (!await finishRecovery(email.trim(), code, newPassword)) {
         return res.status(400).json({ message: "Check the email address and password or request a fresh reset link." });
       }
       return res.json({ message: "Password updated successfully" });
     } catch (err: any) {
+      if (err instanceof PasswordPolicyError) return res.status(err.status).json({ message: err.message });
       console.error("Password reset failed");
       return res.status(500).json({ message: "Something went wrong" });
     }
   });
 
-  app.post("/api/auth/change-password", requireAuth, async (req, res) => {
+  app.post("/api/auth/change-password", requireAuth, ...changePasswordLimits, async (req: Request, res: Response) => {
     try {
       const user = req.user!;
       const { currentPassword, newPassword } = req.body;
@@ -256,26 +217,17 @@ export async function registerRoutes(
         return res.status(400).json({ message: "No email associated with this account" });
       }
 
-      // Verify current password
-      const { error: signInError } = await supabase.auth.signInWithPassword({
-        email: user.email,
-        password: currentPassword,
-      });
-      if (signInError) {
+      const verified = await authRequest("token?grant_type=password", { email: user.email, password: currentPassword });
+      const session = verified.ok ? await verified.json() : null;
+      if (!session?.access_token || session.user?.id !== user.authId) {
         return res.status(401).json({ message: "Current password is incorrect" });
       }
-
-      const { error: updateError } = await supabase.auth.admin.updateUserById(
-        user.authId!,
-        { password: newPassword }
-      );
-      if (updateError) {
-        console.error("Change password update error");
-        return res.status(500).json({ message: "Failed to update password" });
-      }
-
+      await checkNewPassword(newPassword);
+      const updated = await authRequest("user", { password: newPassword, current_password: currentPassword }, session.access_token, "PUT");
+      if (!updated.ok) return res.status(400).json({ message: "Choose a different new password and try again." });
       return res.json({ message: "Password updated successfully" });
     } catch (err: any) {
+      if (err instanceof PasswordPolicyError) return res.status(err.status).json({ message: err.message });
       console.error("Change password error");
       return res.status(500).json({ message: "Something went wrong" });
     }
@@ -285,7 +237,9 @@ export async function registerRoutes(
   app.post("/api/groups", requireAuth, async (req, res) => {
     try {
       const user = req.user!;
-      const group = await storage.createGroup(req.body, user.id);
+      const input = insertGroupSchema.safeParse(req.body);
+      if (!input.success || !input.data.name.trim()) return res.status(400).json({ message: "Enter a valid group name and details" });
+      const group = await storage.createGroup(input.data, user.id);
       return res.json(group);
     } catch (err: any) {
       console.error("Create group error");
@@ -296,8 +250,7 @@ export async function registerRoutes(
   app.get("/api/groups", requireAuth, async (req, res) => {
     try {
       const user = req.user!;
-      const groups = await storage.getUserGroups(user.id);
-      return res.json(groups);
+      return await streamJson(res, ledgerReads.groups(user.id));
     } catch (err: any) {
       console.error("Get groups error");
       return res.status(500).json({ message: "Something went wrong" });
@@ -308,11 +261,8 @@ export async function registerRoutes(
     try {
       const user = req.user!;
       const groupId = parseInt(req.params.id as string);
-      const isMember = await storage.isGroupMember(groupId, user.id);
-      if (!isMember) return res.status(403).json({ message: "Not a member of this group" });
-
-      const group = await storage.getGroup(groupId);
-      if (!group) return res.status(404).json({ message: "Group not found" });
+      const group = await storage.getGroup(groupId, user.id);
+      if (!group) return res.status(403).json({ message: "Not a member of this group" });
       return res.json(group);
     } catch (err: any) {
       console.error("Get group error");
@@ -327,9 +277,7 @@ export async function registerRoutes(
       const isMember = await storage.isGroupMember(groupId, user.id);
       if (!isMember) return res.status(403).json({ message: "Not a member" });
 
-      const members = await storage.getGroupMembers(groupId);
-      const safeMems = members.map(m => ({ ...m, user: toSafeUser(m.user) }));
-      return res.json(safeMems);
+      return await streamJson(res, ledgerReads.members(groupId, user.id));
     } catch (err: any) {
       console.error("Get members error");
       return res.status(500).json({ message: "Something went wrong" });
@@ -349,6 +297,16 @@ export async function registerRoutes(
       if (err instanceof MembershipError) return res.status(err.status).json({ message: err.message });
       console.error("Join group error");
       return res.status(500).json({ message: "Something went wrong" });
+    }
+  });
+
+  app.post("/api/groups/:id/invite/rotate", requireAuth, async (req, res) => {
+    try {
+      const inviteCode = await storage.rotateGroupInvite(Number(req.params.id), req.user!.id);
+      return res.json({ inviteCode });
+    } catch (err) {
+      if (err instanceof MembershipError || err instanceof LedgerError) return res.status(err.status).json({ message: err.message });
+      return res.status(500).json({ message: "Could not replace the invite code" });
     }
   });
 
@@ -409,14 +367,7 @@ export async function registerRoutes(
       const isMember = await storage.isGroupMember(groupId, user.id);
       if (!isMember) return res.status(403).json({ message: "Not a member" });
 
-      const expenses = await storage.getGroupExpenses(groupId);
-      const safe = expenses.map(e => ({
-        ...e,
-        amount: parseFloat(e.amount),
-        paidBy: toSafeUser(e.paidBy),
-        splits: e.splits.map(s => ({ ...s, amount: parseFloat(s.amount), user: toSafeUser(s.user) })),
-      }));
-      return res.json(safe);
+      return await streamJson(res, ledgerReads.expenses(groupId, user.id));
     } catch (err: any) {
       console.error("Get expenses error");
       return res.status(500).json({ message: "Something went wrong" });
@@ -498,14 +449,7 @@ export async function registerRoutes(
       const isMember = await storage.isGroupMember(groupId, user.id);
       if (!isMember) return res.status(403).json({ message: "Not a member" });
 
-      const settlements = await storage.getGroupSettlements(groupId);
-      const safe = settlements.map(s => ({
-        ...s,
-        amount: parseFloat(s.amount),
-        paidBy: toSafeUser(s.paidBy),
-        paidTo: toSafeUser(s.paidTo),
-      }));
-      return res.json(safe);
+      return await streamJson(res, ledgerReads.settlements(groupId, user.id));
     } catch (err: any) {
       console.error("Get settlements error");
       return res.status(500).json({ message: "Something went wrong" });
@@ -540,7 +484,7 @@ export async function registerRoutes(
       const isMember = await storage.isGroupMember(groupId, user.id);
       if (!isMember) return res.status(403).json({ message: "Not a member" });
 
-      const balances = await storage.getGroupBalances(groupId);
+      const balances = await storage.getGroupBalances(groupId, user.id);
       return res.json(balances);
     } catch (err: any) {
       console.error("Get balances error");
@@ -555,7 +499,7 @@ export async function registerRoutes(
       const isMember = await storage.isGroupMember(groupId, user.id);
       if (!isMember) return res.status(403).json({ message: "Not a member" });
 
-      const debts = await storage.getSimplifiedDebts(groupId);
+      const debts = await storage.getSimplifiedDebts(groupId, user.id);
       return res.json(debts);
     } catch (err: any) {
       console.error("Get debts error");
@@ -566,7 +510,7 @@ export async function registerRoutes(
   app.get("/api/user/balance", requireAuth, async (req, res) => {
     try {
       const user = req.user!;
-      const summary = await storage.getUserBalanceSummary(user.id);
+      const summary = await ledgerReads.balance(user.id);
       return res.json(summary);
     } catch (err: any) {
       console.error("Get user balance error");
@@ -582,8 +526,7 @@ export async function registerRoutes(
       const isMember = await storage.isGroupMember(groupId, user.id);
       if (!isMember) return res.status(403).json({ message: "Not a member" });
 
-      const activity = await storage.getGroupActivity(groupId);
-      return res.json(activity);
+      return await streamJson(res, ledgerReads.activity({ groupId, userId: user.id }));
     } catch (err: any) {
       console.error("Get activity error");
       return res.status(500).json({ message: "Something went wrong" });
@@ -593,7 +536,7 @@ export async function registerRoutes(
   app.get("/api/activity", requireAuth, async (req, res) => {
     try {
       const user = req.user!;
-      const activity = await storage.getUserActivity(user.id);
+      const activity = await ledgerReads.activity({ userId: user.id });
       return res.json(activity);
     } catch (err: any) {
       console.error("Get user activity error");
@@ -609,8 +552,7 @@ export async function registerRoutes(
       const isMember = await storage.isGroupMember(groupId, user.id);
       if (!isMember) return res.status(403).json({ message: "Not a member" });
 
-      const logs = await storage.getGroupAuditLogs(groupId);
-      return res.json(logs);
+      return await streamJson(res, ledgerReads.audit(groupId, user.id));
     } catch (err: any) {
       console.error("Get audit logs error");
       return res.status(500).json({ message: "Something went wrong" });
@@ -622,47 +564,10 @@ export async function registerRoutes(
     try {
       const user = req.user!;
       const groupId = parseInt(req.params.id as string);
-      const isMember = await storage.isGroupMember(groupId, user.id);
-      if (!isMember) return res.status(403).json({ message: "Not a member" });
-
-      const [group, expenses, groupSettlements] = await Promise.all([
-        storage.getGroup(groupId),
-        storage.getGroupExpenses(groupId),
-        storage.getGroupSettlements(groupId),
-      ]);
-
-      const rows: string[] = [
-        ["Type", "Date", "Description", "Category", "Amount", "PaidBy", "Notes"].join(","),
-      ];
-
-      for (const e of expenses) {
-        rows.push([
-          "expense",
-          quoteCsvText(new Date(e.createdAt).toLocaleDateString()),
-          quoteCsvText(e.description),
-          quoteCsvText(e.category),
-          parseFloat(e.amount).toFixed(2),
-          quoteCsvText(e.paidBy.displayName),
-          quoteCsvText(e.notes ?? ""),
-        ].join(","));
-      }
-
-      for (const s of groupSettlements) {
-        rows.push([
-          "settlement",
-          quoteCsvText(new Date(s.createdAt).toLocaleDateString()),
-          quoteCsvText(`${s.paidBy.displayName} → ${s.paidTo.displayName}`),
-          "",
-          parseFloat(s.amount).toFixed(2),
-          quoteCsvText(s.paidBy.displayName),
-          quoteCsvText(s.notes ?? ""),
-        ].join(","));
-      }
-
-      const filename = `${(group?.name ?? "group").replace(/[^a-z0-9]/gi, "_")}-export.csv`;
-      res.setHeader("Content-Type", "text/csv");
-      res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
-      return res.send(rows.join("\n"));
+      const group = await storage.getGroup(groupId, user.id);
+      if (!group) return res.status(403).json({ message: "Not a member" });
+      const filename = `${group.name.replace(/[^a-z0-9]/gi, "_")}-export.csv`;
+      return await streamCsv(res, user.id, filename, ledgerReads.exportRows(groupId, user.id));
     } catch (err: any) {
       console.error("Export error");
       return res.status(500).json({ message: "Something went wrong" });

@@ -36,8 +36,8 @@ CheddaSplit is a full-stack web app for tracking shared expenses across group tr
 - Quick overview: total owed to you, total you owe, your groups
 
 **Auth**
-- Username + email + password registration
-- JWT-based sessions (token stored in localStorage)
+- Email-link verification before a new user chooses a username and password
+- HttpOnly browser sessions, with legacy bearer-session migration and offline sign-out
 - Forgot password / email reset flow
 - Sessions persist across page refreshes and deployments (data lives in Supabase)
 
@@ -55,7 +55,7 @@ CheddaSplit is a full-stack web app for tracking shared expenses across group tr
 | Frontend | React 18, Wouter (hash routing), TanStack Query, shadcn/ui, Tailwind CSS |
 | Backend | Express 5, Drizzle ORM |
 | Database | Supabase Postgres (postgres-js driver) |
-| Auth | Supabase Auth (JWT bearer tokens) |
+| Auth | Supabase Auth, verified email and cookie or bearer sessions |
 | Build | Vite (client), esbuild (server) |
 | Language | TypeScript throughout |
 
@@ -87,13 +87,13 @@ chedda-splitter/
 
 ### Prerequisites
 
-- Node.js 20+
+- Node.js 22
 - A [Supabase](https://supabase.com) project
 
 ### 1. Clone and install
 
 ```bash
-git clone https://github.com/athiagarajan/chedda-splitter.git
+git clone https://github.com/arunkumarthiags/chedda-splitter.git
 cd chedda-splitter
 npm install --registry=https://registry.npmjs.org
 ```
@@ -171,13 +171,11 @@ ALTER TABLE public.settlements    ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.audit_logs     ENABLE ROW LEVEL SECURITY;
 ```
 
-Before deploying the server, run [the password recovery migration](migrations/001_password_recovery.sql) in the same database as the application, using its Postgres owner. It creates one private table for short-lived recovery credentials, with at most one row per account. The query role in `DATABASE_URL` needs access to that table. Keep `chedda_private` outside Supabase’s exposed API schemas.
+Apply all files in [migrations](migrations) in filename order as the application database owner before deploying a new server. In a fresh project, apply the table definitions above first. Keep `chedda_private` outside the exposed API schemas. The server database role needs access to the app tables, sequences and private recovery table.
 
-The existing Supabase recovery email template and `APP_URL` continue to work. New emails open the app with a one-time code. The user enters the account email and new password, on any device. Links sent before this update open the request form for a fresh link. New installs also require this migration. For rollback, retain the table and deploy the previous app version. In-flight links from the rolled-back release require a fresh email. A rollback to the previous version also restores its prior authentication and logging behavior.
+### 3. Configure Supabase email
 
-### 3. Configure Supabase redirect URLs
-
-Supabase dashboard → **Authentication** → **URL Configuration** → add your app's public URL to **Redirect URLs** (required for password reset emails to work).
+Configure an SMTP sender that can deliver to your users. Set the production site URL and allow the exact recovery and signup redirect URLs (the public app URL and the same URL with `?signup=1`). Keep the Supabase confirmation link in the magic-link and recovery email templates. Users open their email link before selecting a new password. The server screens new passwords with the Pwned Passwords range API and requires outbound HTTPS for this check.
 
 ### 4. Configure environment variables
 
@@ -200,6 +198,8 @@ DATABASE_URL=postgresql://postgres.[ref]:[password]@aws-0-[region].pooler.supaba
 # Public URL of your deployed app (used for password reset redirect links)
 APP_URL=https://your-app.up.railway.app
 ```
+
+The server verifies the PostgreSQL certificate and hostname. Supabase pooler and direct hosts use the bundled Supabase root. A custom database can use a PEM CA in `DATABASE_CA_CERT`. For the Railway HTTP edge, set `TRUST_RAILWAY_EDGE=true` only when every ingress path is trusted and the service has no public TCP proxy.
 
 ### 5. Run in development
 
@@ -224,13 +224,14 @@ App runs at `http://localhost:5000`.
 
 ## API Overview
 
-All routes require `Authorization: Bearer <token>` except auth endpoints.
+Authenticated browser requests use a host-only HttpOnly session cookie and the same-origin client header. API clients can use the bearer token returned by password login. Railway uses the public `GET /api/health/ready` route to verify database connectivity before routing traffic to a release.
 
 | Method | Path | Description |
 |---|---|---|
-| POST | `/api/auth/register` | Create account |
+| POST | `/api/auth/register` | Send a signup verification link |
+| POST | `/api/auth/complete-signup` | Complete a verified signup |
 | POST | `/api/auth/login` | Sign in |
-| POST | `/api/auth/logout` | Sign out (invalidates token) |
+| POST | `/api/auth/logout` | Sign out of the browser and request provider session revocation |
 | GET | `/api/auth/me` | Get current user |
 | POST | `/api/auth/forgot-password` | Send password reset email |
 | POST | `/api/auth/reset-password` | Set new password via reset token |

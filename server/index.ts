@@ -1,4 +1,7 @@
 import "dotenv/config";
+import { sql } from "drizzle-orm";
+import { db } from "./storage";
+import { readiness } from "./readiness";
 import express, { type Request, Response, NextFunction } from "express";
 import helmet from "helmet";
 import { registerRoutes } from "./routes";
@@ -60,6 +63,7 @@ app.use((req, res, next) => {
 });
 
 (async () => {
+  app.get("/api/health/ready", readiness(() => db.execute(sql`SELECT 1`)));
   await registerRoutes(httpServer, app);
 
   app.use((err: any, _req: Request, res: Response, next: NextFunction) => {

@@ -146,6 +146,117 @@ test("removal rotates the invitation and leaving transfers group ownership", asy
   await request(owner, "DELETE", path + "/members/" + guest.id, undefined, 403);
 });
 
+test("owner removal immediately ends access while preserving balances and peer privacy", async () => {
+  const { owner, guest, group, path } = await trip();
+  const outsider = await user();
+  const created = await request(owner, "POST", path + "/expenses", expense(owner, guest, 9.75));
+  const peerFields = ["avatarColor", "displayName", "id", "username"];
+  const members = await request(guest, "GET", path + "/members");
+  assert.deepEqual(Object.keys(members.find(m => m.userId === owner.id).user).sort(), peerFields);
+  assert.equal((await request(owner, "GET", "/auth/me")).email, owner.email);
+
+  await request(guest, "DELETE", path + "/members/" + owner.id, undefined, 403);
+  await request(guest, "POST", path + "/leave", undefined, 409);
+  await request(owner, "DELETE", path + "/members/" + guest.id);
+  const balances = () => request(owner, "GET", path + "/balances");
+  const former = (await balances()).find(row => row.userId === guest.id);
+  assert.equal(former.amount, -9.75);
+  assert.equal(former.isCurrentMember, false);
+  assert.equal(former.canSettle, true);
+  assert.equal((await request(guest, "GET", "/groups")).some(g => g.id === group.id), false);
+  for (const suffix of ["", "/members", "/expenses", "/settlements", "/balances", "/debts", "/activity", "/audit", "/export"]) {
+    await request(guest, "GET", path + suffix, undefined, 403);
+  }
+  await request(guest, "PATCH", "/expenses/" + created.id, { description: "Changed", metadataOnly: true }, 403);
+  await request(guest, "DELETE", "/expenses/" + created.id, undefined, 403);
+  await request(guest, "POST", path + "/expenses", expense(owner, guest, 1), 403);
+  await request(guest, "POST", "/groups/join", { inviteCode: group.inviteCode }, 404);
+  await request(owner, "POST", path + "/expenses", expense(owner, guest, 1), 400);
+
+  const records = await request(owner, "GET", path + "/expenses");
+  assert.deepEqual(Object.keys(records[0].paidBy).sort(), peerFields);
+  assert.deepEqual(Object.keys(records[0].splits[0].user).sort(), peerFields);
+  const uri = path + "/settlements";
+  const pay = { paidById: guest.id, paidToId: owner.id, amount: 3.75 };
+  await request(guest, "POST", uri, pay, 403);
+  await request(owner, "POST", uri, { ...pay, paidById: outsider.id }, 400);
+  await request(owner, "POST", uri, { ...pay, paidById: owner.id, paidToId: guest.id }, 400);
+  await request(owner, "POST", uri, { ...pay, amount: 9.76 }, 400);
+  const partial = await request(owner, "POST", uri, pay);
+  assert.equal((await balances()).find(row => row.userId === guest.id).amount, -6);
+  const payments = await request(owner, "GET", uri);
+  assert.deepEqual(Object.keys(payments[0].paidBy).sort(), peerFields);
+  assert.deepEqual(Object.keys(payments[0].paidTo).sort(), peerFields);
+  await request(guest, "DELETE", "/settlements/" + partial.id, undefined, 403);
+  // Two simultaneous payments must not settle the same outstanding balance twice.
+  const finished = await Promise.all([1, 2].map(() => fetch(origin + "/api" + uri, {
+    method: "POST", headers: { Authorization: "Bearer " + owner.token, "Content-Type": "application/json" },
+    body: JSON.stringify({ ...pay, amount: 6 }),
+  })));
+  assert.deepEqual(finished.map(response => response.status).sort(), [200, 400]);
+  assert.equal((await balances()).some(row => row.userId === guest.id), false);
+  assert.deepEqual(await request(owner, "GET", path + "/debts"), []);
+  await request(owner, "POST", uri, { ...pay, amount: 0.01 }, 400);
+  await request(guest, "GET", path, undefined, 403);
+});
+
+test("settlements can pay a removed creditor while unproven legacy references stay ineligible", async () => {
+  const { owner, guest, group, path } = await trip();
+  const outsider = await user();
+  await request(owner, "POST", path + "/expenses", expense(guest, owner, 2));
+  await request(owner, "DELETE", path + "/members/" + guest.id);
+  const pay = { paidById: owner.id, paidToId: guest.id, amount: 2 };
+  await request(owner, "POST", path + "/settlements", pay);
+  assert.deepEqual(await request(owner, "GET", path + "/debts"), []);
+  // Model a legacy import whose payment references a user with no group membership history.
+  await sql`insert into settlements(group_id, paid_by_id, paid_to_id, amount)
+    values (${group.id}, ${outsider.id}, ${owner.id}, 2)`;
+  const rows = await request(owner, "GET", path + "/balances");
+  assert.equal(rows.find(row => row.userId === outsider.id).canSettle, false);
+  await request(owner, "POST", path + "/settlements", { ...pay, paidToId: outsider.id }, 400);
+});
+
+test("group creation accepts only public fields and rolls back membership and audit together", async () => {
+  const owner = await user();
+  const other = await user();
+  const forgedId = 2147483646;
+  const group = await request(owner, "POST", "/groups", {
+    name: "Weekend", category: "trip", description: "Friends", id: forgedId,
+    inviteCode: "IGNORED", createdBy: other.id, createdAt: "1900-01-01",
+  });
+  assert.notEqual(group.id, forgedId);
+  assert.equal(group.createdBy, owner.id);
+  assert.notEqual(group.inviteCode, "IGNORED");
+  assert.notEqual(group.createdAt, "1900-01-01");
+  assert.equal(group.description, "Friends");
+  await request(owner, "POST", "/groups", { name: "   " }, 400);
+  await request(owner, "POST", "/groups", { category: "trip" }, 400);
+  const failingName = "Rollback-" + randomUUID();
+  const constraint = sql("test_fail_group_" + owner.id);
+  const before = await request(owner, "GET", "/groups");
+  await sql`alter table audit_logs add constraint ${constraint}
+    check (action <> 'group_created') not valid`;
+  try {
+    await request(owner, "POST", "/groups", { name: failingName }, 500);
+  } finally {
+    await sql`alter table audit_logs drop constraint ${constraint}`;
+  }
+  assert.deepEqual(await request(owner, "GET", "/groups"), before);
+  assert.deepEqual(Array.from(await sql`select id from groups where name = ${failingName}`), []);
+});
+
+test("only the active owner can replace an invite without removing anyone", async () => {
+  const { owner, guest, group, path } = await trip();
+  const newcomer = await user();
+  await request(guest, "POST", path + "/invite/rotate", undefined, 403);
+  const { inviteCode } = await request(owner, "POST", path + "/invite/rotate");
+  assert.notEqual(inviteCode, group.inviteCode);
+  await request(newcomer, "POST", "/groups/join", { inviteCode: group.inviteCode }, 404);
+  assert.equal((await request(guest, "GET", path)).id, group.id);
+  await request(newcomer, "POST", "/groups/join", { inviteCode });
+  assert.equal((await request(owner, "GET", path + "/audit")).find(e => e.action === "invite_rotated").userId, owner.id);
+});
+
 test("old departures remain visible in the balances without restoring group access", async () => {
   const { owner, guest, group, path } = await trip();
   await request(owner, "POST", path + "/expenses", expense(owner, guest, 2.01));
@@ -169,6 +280,7 @@ test("recovery uses the latest successfully mailed PKCE challenge once", async t
   t.mock.method(globalThis, "fetch", async (input, options) => {
     const url = new URL(String(input));
     if (url.origin === origin) return originalFetch(input, options);
+    if (url.origin === "https://api.pwnedpasswords.com") return new Response("0".repeat(35) + ":0");
     assert.equal(url.origin, process.env.SUPABASE_URL);
     const body = JSON.parse(options.body);
     if (url.pathname === "/auth/v1/recover") {
@@ -215,8 +327,14 @@ test("the last owner can rejoin an empty group and manage it again", async () =>
   await request(guest, "POST", path + "/leave");
   await request(owner, "POST", path + "/leave");
   await request(owner, "GET", path, undefined, 403);
-  await request(guest, "POST", "/groups/join", { inviteCode: group.inviteCode });
-  await request(owner, "POST", "/groups/join", { inviteCode: group.inviteCode });
-  assert.equal((await request(owner, "GET", path)).createdBy, owner.id);
+  await request(guest, "POST", "/groups/join", { inviteCode: group.inviteCode }, 404);
+  const restored = await request(owner, "POST", "/groups/join", { inviteCode: group.inviteCode });
+  assert.equal(restored.createdBy, owner.id);
+  assert.notEqual(restored.inviteCode, group.inviteCode);
+  await request(guest, "POST", "/groups/join", { inviteCode: group.inviteCode }, 404);
+  await request(guest, "POST", "/groups/join", { inviteCode: restored.inviteCode });
   await request(owner, "DELETE", path + "/members/" + guest.id);
 });
+
+import { registerLedgerReadCases } from "./ledger-read-cases.mjs";
+registerLedgerReadCases({ trip, request, sql, getOrigin: () => origin });

@@ -11,7 +11,7 @@ import { useToast } from "@/hooks/use-toast";
 import { UserAvatar } from "@/components/UserAvatar";
 import { ArrowRight, Handshake } from "lucide-react";
 
-type Member = { id: number; displayName: string; avatarColor: string; username: string };
+type Member = { id: number; displayName: string; formerBalance?: number };
 type Debt = { fromUserId: number; fromUserName: string; toUserId: number; toUserName: string; amount: number };
 
 type Props = {
@@ -31,6 +31,14 @@ export function SettleUpDialog({ open, onOpenChange, groupId, members, currentUs
   const [notes, setNotes] = useState("");
   const [loading, setLoading] = useState(false);
   const { toast } = useToast();
+
+  const payers = members.filter(member => member.formerBalance === undefined || member.formerBalance < 0);
+  const recipients = members.filter(member => member.formerBalance === undefined || member.formerBalance > 0);
+  const payer = payers.find(member => member.id.toString() === paidById);
+  const recipient = recipients.find(member => member.id.toString() === paidToId);
+  const maximum = Math.min(Math.abs(payer?.formerBalance ?? Infinity), recipient?.formerBalance ?? Infinity);
+  const suggestedDebts = debts.filter(debt => payers.some(member => member.id === debt.fromUserId)
+    && recipients.some(member => member.id === debt.toUserId));
 
   useEffect(() => {
     if (open) {
@@ -89,10 +97,10 @@ export function SettleUpDialog({ open, onOpenChange, groupId, members, currentUs
         </DialogHeader>
 
         {/* Suggested settlements */}
-        {debts.length > 0 && (
+        {suggestedDebts.length > 0 && (
           <div className="space-y-2">
             <p className="text-xs text-muted-foreground font-medium">Suggested Settlements</p>
-            {debts.map((d, i) => (
+            {suggestedDebts.map((d, i) => (
               <button
                 key={i}
                 type="button"
@@ -126,8 +134,8 @@ export function SettleUpDialog({ open, onOpenChange, groupId, members, currentUs
                   <SelectValue placeholder="Select..." />
                 </SelectTrigger>
                 <SelectContent>
-                  {members.map(m => (
-                    <SelectItem key={m.id} value={m.id.toString()}>{m.displayName}</SelectItem>
+                  {payers.map(m => (
+                    <SelectItem key={m.id} value={m.id.toString()}>{m.displayName}{m.formerBalance !== undefined && " (former member)"}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
@@ -141,8 +149,8 @@ export function SettleUpDialog({ open, onOpenChange, groupId, members, currentUs
                   <SelectValue placeholder="Select..." />
                 </SelectTrigger>
                 <SelectContent>
-                  {members.map(m => (
-                    <SelectItem key={m.id} value={m.id.toString()} disabled={m.id.toString() === paidById}>{m.displayName}</SelectItem>
+                  {recipients.map(m => (
+                    <SelectItem key={m.id} value={m.id.toString()} disabled={m.id.toString() === paidById}>{m.displayName}{m.formerBalance !== undefined && " (former member)"}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
@@ -157,6 +165,7 @@ export function SettleUpDialog({ open, onOpenChange, groupId, members, currentUs
               type="number"
               step="0.01"
               min="0.01"
+              max={Number.isFinite(maximum) ? maximum : undefined}
               placeholder="0.00"
               value={amount}
               onChange={e => { setAmount(e.target.value); setAmountAutoFilled(false); }}
@@ -172,7 +181,7 @@ export function SettleUpDialog({ open, onOpenChange, groupId, members, currentUs
             <Textarea id="settle-notes" data-testid="input-settle-notes" placeholder="e.g. Venmo payment" value={notes} onChange={e => setNotes(e.target.value)} className="resize-none" rows={2} />
           </div>
 
-          <Button type="submit" className="w-full gap-2" disabled={loading || !paidToId} data-testid="button-confirm-settle">
+          <Button type="submit" className="w-full gap-2" disabled={loading || !payer || !recipient} data-testid="button-confirm-settle">
             <Handshake className="w-4 h-4" />
             {loading ? "Recording..." : "Record Settlement"}
           </Button>

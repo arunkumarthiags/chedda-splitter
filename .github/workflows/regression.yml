@@ -33,6 +33,7 @@ jobs:
         env:
           NODE_ENV: production
         run: npm ci --include=dev
+      - run: npm audit --include=dev --audit-level=high
       - run: npm run check
       - run: node --import tsx --test tests/*.test.ts
       - run: npm run build
@@ -42,7 +43,9 @@ jobs:
         run: |
           npm run db:push
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE ROLE anon NOLOGIN' -c 'CREATE ROLE authenticated NOLOGIN'
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/001_password_recovery.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated' -c 'GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated'
+          for migration in migrations/*.sql; do psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$migration"; done
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f test/db-permissions.sql
       - name: Test ledger through the HTTP API
         env:
           CHEDDA_TEST_DATABASE_URL: postgresql://chedda_test:local_test_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/chedda_test
@@ -52,10 +55,17 @@ jobs:
           CHEDDA_TEST_DATABASE_URL: postgresql://chedda_test:local_test_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/chedda_test
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: |
-          # Production connections require TLS. Enable it on the disposable service.
-          docker exec -u postgres "$POSTGRES_CONTAINER" sh -ec 'cd "$PGDATA"; umask 077; openssl req -new -x509 -nodes -subj /CN=localhost -days 1 -keyout server.key -out server.crt >/dev/null 2>&1'
+          certs=$(mktemp -d)
+          sh test/make-database-certificates.sh "$certs"
+          docker cp "$certs/server.key" "$POSTGRES_CONTAINER:/tmp/server.key"
+          docker cp "$certs/server.crt" "$POSTGRES_CONTAINER:/tmp/server.crt"
+          docker exec -u root "$POSTGRES_CONTAINER" sh -ec 'install -o postgres -g postgres -m 600 /tmp/server.key "$PGDATA/server.key"; install -o postgres -g postgres -m 644 /tmp/server.crt "$PGDATA/server.crt"'
+          export DATABASE_CA_CERT="$(cat "$certs/ca.crt")"
           psql "$CHEDDA_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl = on" -c "SELECT pg_reload_conf()"
+          PGSSLMODE=require psql "$CHEDDA_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -c 'SELECT 1'
+          node --import tsx --test test/postgres-tls.test.mjs
           npm install --prefix "$RUNNER_TEMP/chedda-browser" --no-save --no-package-lock --ignore-scripts --no-audit --no-fund playwright-core@1.58.2 axe-core@4.10.3
+          export BROWSER_TEST_TLS_KEY="$certs/server.key" BROWSER_TEST_TLS_CERT="$certs/server.crt"
           AXE_SCRIPT="$RUNNER_TEMP/chedda-browser/node_modules/axe-core/axe.min.js" PLAYWRIGHT_MODULE="$RUNNER_TEMP/chedda-browser/node_modules/playwright-core/index.mjs" node --test test/browser-smoke.mjs
       - name: Save appearance previews
         uses: actions/upload-artifact@v4

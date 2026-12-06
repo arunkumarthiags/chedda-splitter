@@ -51,7 +51,7 @@ jobs:
           GRANT CREATE ON DATABASE chedda_test TO supabase_auth_admin;
           ALTER ROLE supabase_auth_admin SET search_path = auth;
           SQL
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/001_password_recovery.sql
+          for migration in migrations/*.sql; do psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$migration"; done
       - name: Start Supabase Auth with local SMTP
         env:
           GOTRUE_DB_DATABASE_URL: postgresql://supabase_auth_admin:local_auth_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/chedda_test
@@ -67,7 +67,8 @@ jobs:
             -e GOTRUE_JWT_SECRET \
             -e GOTRUE_JWT_ADMIN_ROLES=service_role -e GOTRUE_JWT_AUD=authenticated \
             -e GOTRUE_JWT_DEFAULT_GROUP_NAME=authenticated -e GOTRUE_EXTERNAL_EMAIL_ENABLED=true \
-            -e GOTRUE_MAILER_URLPATHS_RECOVERY=/verify \
+            -e GOTRUE_MAILER_AUTOCONFIRM=true -e GOTRUE_SMTP_MAX_FREQUENCY=1s \
+            -e GOTRUE_MAILER_URLPATHS_CONFIRMATION=/verify -e GOTRUE_MAILER_URLPATHS_RECOVERY=/verify \
             -e GOTRUE_SMTP_HOST=127.0.0.1 -e GOTRUE_SMTP_PORT \
             -e GOTRUE_SMTP_ADMIN_EMAIL=sender@example.test -e GOTRUE_SMTP_SENDER_NAME=CheddaSplit \
             supabase/gotrue:v2.199.0
