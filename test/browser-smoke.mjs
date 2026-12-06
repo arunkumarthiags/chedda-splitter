@@ -221,6 +221,10 @@ test("a trip can be created, edited and partially settled in Chrome", { timeout:
   })).status(), 401);
 
   await page.goto(origin + "/?code=fixture-recovery-code");
+  await page.getByRole("button", { name: "Finish creating my account" }).click();
+  await page.getByRole("textbox", { name: /username/i }).waitFor();
+  await page.goto(origin + "/?code=fixture-recovery-code");
+  await page.getByRole("button", { name: "Reset my password" }).click();
   await page.locator("#recoveryEmail").waitFor();
   assert.match(logs, /POST \/api\/auth\/login 200/);
   assert.match(logs, /POST \/api\/groups\/:id\/settlements 200/);

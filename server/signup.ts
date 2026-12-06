@@ -19,9 +19,9 @@ function verifier(email: string) {
 export async function sendSignupEmail(email: string, appUrl: string) {
   const [existing] = await db.execute(sql`SELECT 1 FROM public.users WHERE lower(email) = ${email} LIMIT 1`);
   if (existing) return;
-  const redirect = new URL(appUrl);
-  redirect.searchParams.set("signup", "1");
-  const query = new URLSearchParams({ redirect_to: redirect.toString() });
+  // Use the same exact allowlisted callback as recovery. Hosted Auth can replace
+  // URLs with extra query parameters with its project-wide fallback URL.
+  const query = new URLSearchParams({ redirect_to: appUrl.replace(/\/$/, "") });
   const response = await authRequest("otp?" + query, {
     email,
     create_user: true,

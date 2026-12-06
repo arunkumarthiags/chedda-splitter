@@ -175,7 +175,7 @@ Apply all files in [migrations](migrations) in filename order as the application
 
 ### 3. Configure Supabase email
 
-Configure an SMTP sender that can deliver to your users. Set the production site URL and allow the exact recovery and signup redirect URLs (the public app URL and the same URL with `?signup=1`). Keep the Supabase confirmation link in the magic-link and recovery email templates. Users open their email link before selecting a new password. The server screens new passwords with the Pwned Passwords range API and requires outbound HTTPS for this check.
+Configure an SMTP sender that can deliver to your users. Set the production site URL including `https://` and allow the exact public app URL for both signup and password recovery. Keep the Supabase confirmation link in the magic-link and recovery email templates. Users open their email link before selecting a new password. The server screens new passwords with the Pwned Passwords range API and requires outbound HTTPS for this check.
 
 ### 4. Configure environment variables
 
