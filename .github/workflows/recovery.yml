@@ -63,7 +63,7 @@ jobs:
           docker run --detach --name recovery-auth --network host \
             -e GOTRUE_DB_DRIVER=postgres -e DB_NAMESPACE=auth -e GOTRUE_DB_DATABASE_URL \
             -e GOTRUE_API_HOST=127.0.0.1 -e GOTRUE_API_PORT=9999 \
-            -e API_EXTERNAL_URL=http://127.0.0.1:9999 -e GOTRUE_SITE_URL=http://127.0.0.1:5800 \
+            -e API_EXTERNAL_URL=http://127.0.0.1:9999 -e GOTRUE_SITE_URL=http://127.0.0.1:5799 -e GOTRUE_URI_ALLOW_LIST=http://127.0.0.1:5800 \
             -e GOTRUE_JWT_SECRET \
             -e GOTRUE_JWT_ADMIN_ROLES=service_role -e GOTRUE_JWT_AUD=authenticated \
             -e GOTRUE_JWT_DEFAULT_GROUP_NAME=authenticated -e GOTRUE_EXTERNAL_EMAIL_ENABLED=true \
