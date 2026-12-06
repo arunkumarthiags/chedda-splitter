@@ -77,6 +77,7 @@ async function emailLink(address, afterId) {
       const link = new URL(href.replaceAll("&amp;", "&"));
       assert.equal(link.origin, providerUrl);
       assert.equal(link.pathname, "/verify");
+      assert.equal(link.searchParams.get("redirect_to"), appUrl);
       return { link, id: letter.ID };
     }
     await delay(300);
@@ -92,7 +93,7 @@ async function confirmEmail(email, previousLetter) {
   assert.equal(callback.origin, appUrl);
   const code = callback.searchParams.get("code");
   assert.ok(code, "The local Auth server must return a PKCE code after the emailed link is opened");
-  return { code, id, signup: callback.searchParams.get("signup") === "1" };
+  return { code, id, type: link.searchParams.get("type") };
 }
 
 test("signup requires mailbox proof, then supports password changes and one-time recovery", async t => {
@@ -133,7 +134,7 @@ test("signup requires mailbox proof, then supports password changes and one-time
   assert.equal(registration.token, undefined);
   await post("login", { username, password: orphanPassword }, 401);
   const mail = await confirmEmail(email);
-  assert.equal(mail.signup, true);
+  assert.match(mail.type, /^(magiclink|signup)$/);
   const form = { email: email.toUpperCase(), code: mail.code, username, displayName: "Mailbox owner", password: newPassword };
   await post("complete-signup", { ...form, password: blocked }, 400);
   screeningAvailable = false;
@@ -166,7 +167,7 @@ test("signup requires mailbox proof, then supports password changes and one-time
   await delay(1200);
   await post("forgot-password", { email }, 200);
   const reset = await confirmEmail(email, mail.id);
-  assert.equal(reset.signup, false);
+  assert.equal(reset.type, "recovery");
   await post("reset-password", { email, code: reset.code, newPassword: blocked }, 400);
   await post("reset-password", { email, code: reset.code, newPassword }, 200);
   await post("reset-password", { email, code: reset.code, newPassword: "replayed-fixture-password" }, 400);
@@ -183,5 +184,5 @@ test("a new mailbox receives a signup link and can request another", async () =>
   await delay(1200);
   await post("register", { email }, 202);
   const next = await confirmEmail(email, first.id);
-  assert.equal(next.signup, true);
+  assert.match(next.type, /^(magiclink|signup)$/);
 });

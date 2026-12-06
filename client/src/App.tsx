@@ -122,13 +122,33 @@ function ResetPasswordPage({ code }: { code: string }) {
   );
 }
 
+function EmailLinkPage({ code }: { code: string }) {
+  const [purpose, setPurpose] = useState<"signup" | "recovery" | null>(null);
+  if (purpose === "signup") return <AuthPage startSignup signupCode={code} />;
+  if (purpose === "recovery") return <ResetPasswordPage code={code} />;
+  return (
+    <main className="min-h-screen flex items-center justify-center p-6 bg-background">
+      <Card className="w-full max-w-md">
+        <CardHeader>
+          <CardTitle>Continue with your email link</CardTitle>
+          <CardDescription>Choose what you requested from CheddaSplit.</CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-3">
+          <Button onClick={() => setPurpose("signup")}>Finish creating my account</Button>
+          <Button variant="outline" onClick={() => setPurpose("recovery")}>Reset my password</Button>
+        </CardContent>
+      </Card>
+    </main>
+  );
+}
+
 function AppContent() {
   const { user, isLoading } = useAuth();
 
   const query = new URLSearchParams(window.location.search);
   const code = query.get("code");
   if (query.get("signup") === "1") return <AuthPage startSignup signupCode={code ?? undefined} />;
-  if (code) return <ResetPasswordPage code={code} />;
+  if (code) return <EmailLinkPage code={code} />;
 
   // Supabase links issued before the PKCE rollout carry an implicit session.
   // Offer a new email instead of accepting that session as recovery proof.
