@@ -96,7 +96,51 @@ test("a trip can be created, edited and partially settled in Chrome", { timeout:
   const page = await browser.newPage({ ignoreHTTPSErrors: true });
   page.setDefaultTimeout(10000);
   const byId = (id) => page.getByTestId(id);
+  // Use keyboard navigation and check real layout at desktop and phone widths.
+  await mkdir("appearance-previews", { recursive: true });
+  const appearance = () => page.getByRole("button", { name: "Appearance" });
+  async function selectAppearance(label) {
+    await appearance().focus();
+    await page.keyboard.press("Enter");
+    await page.getByRole("menuitemradio", { name: label, exact: true }).click();
+    await page.getByRole("menu").waitFor({ state: "hidden" });
+  }
+  async function checkAccessibility(selector) {
+    const source = await readFile(process.env.AXE_SCRIPT, "utf8");
+    await page.evaluate(source);
+    const failures = await page.evaluate(async selector => {
+      const { violations } = await window.axe.run(selector, {
+        runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21aa"] },
+      });
+      return violations.map(v => ({ rule: v.id, targets: v.nodes.map(n => n.target) }));
+    }, selector);
+    assert.deepEqual(failures, [], "Accessibility findings in " + selector);
+  }
   await page.goto(origin);
+  await page.getByRole("heading", { name: "Welcome back." }).waitFor();
+  await checkAccessibility(".auth-shell");
+  await page.screenshot({ path: "appearance-previews/sign-in-desktop.png", fullPage: true });
+  await page.setViewportSize({ width: 320, height: 760 });
+  await selectAppearance("Holiday");
+  await selectAppearance("Dark");
+  await assertFits();
+  await checkAccessibility(".auth-shell");
+  const signInBox = await byId("button-submit-auth").boundingBox();
+  assert.ok(signInBox && signInBox.y + signInBox.height <= 760, "Phone sign-in button should be in view");
+  await page.screenshot({ path: "appearance-previews/sign-in-phone.png", fullPage: true });
+  await page.getByRole("button", { name: "Forgot password?" }).click();
+  await page.getByRole("heading", { name: "Reset your password" }).waitFor();
+  await page.getByRole("button", { name: "Back to sign in" }).click();
+  await byId("button-toggle-auth").click();
+  await byId("input-email").waitFor();
+  await page.getByRole("button", { name: "Back to sign in" }).click();
+  await byId("input-password").fill(password);
+  await page.getByRole("button", { name: "Show password" }).click();
+  assert.equal(await byId("input-password").getAttribute("type"), "text");
+  await page.getByRole("button", { name: "Hide password" }).click();
+  assert.equal(await byId("input-password").getAttribute("type"), "password");
+  await selectAppearance("Light");
+  await page.setViewportSize({ width: 1280, height: 720 });
   await byId("input-username").fill(owner.username);
   await byId("input-password").fill(password);
   await byId("button-submit-auth").click();
@@ -139,26 +183,6 @@ test("a trip can be created, edited and partially settled in Chrome", { timeout:
   await byId("dashboard-page").getByText("You Are Owed", { exact: true }).locator("..")
     .getByText("$7.00", { exact: true }).waitFor();
 
-  // Use keyboard navigation and check real layout at desktop and phone widths.
-  await mkdir("appearance-previews", { recursive: true });
-  const appearance = () => page.getByRole("button", { name: "Appearance" });
-  async function selectAppearance(label) {
-    await appearance().focus();
-    await page.keyboard.press("Enter");
-    await page.getByRole("menuitemradio", { name: label, exact: true }).click();
-    await page.getByRole("menu").waitFor({ state: "hidden" });
-  }
-  async function checkAccessibility(selector) {
-    const source = await readFile(process.env.AXE_SCRIPT, "utf8");
-    await page.evaluate(source);
-    const failures = await page.evaluate(async selector => {
-      const { violations } = await window.axe.run(selector, {
-        runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21aa"] },
-      });
-      return violations.map(v => ({ rule: v.id, targets: v.nodes.map(n => n.target) }));
-    }, selector);
-    assert.deepEqual(failures, [], "Accessibility findings in " + selector);
-  }
   await selectAppearance("Holiday");
   await selectAppearance("Light");
   await page.reload();

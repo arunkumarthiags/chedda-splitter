@@ -11,7 +11,7 @@ import Dashboard from "@/pages/dashboard";
 import GroupPage from "@/pages/group";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useState } from "react";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { AuthHeading, AuthLayout } from "@/components/AuthLayout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -56,69 +56,57 @@ function ResetPasswordPage({ code }: { code: string }) {
 
   if (done) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-6 bg-background">
-        <Card className="w-full max-w-md text-center">
-          <CardHeader>
-            <CardTitle>Password updated</CardTitle>
-            <CardDescription>Your password has been reset. You can now sign in with your new password.</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <Button className="w-full" onClick={() => window.location.replace("/")}>
-              Go to sign in
-            </Button>
-          </CardContent>
-        </Card>
-      </div>
+      <AuthLayout>
+        <AuthHeading title="Password updated">You can now sign in with your new password.</AuthHeading>
+        <Button className="auth-primary" onClick={() => window.location.replace("/")}>Go to sign in</Button>
+      </AuthLayout>
     );
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-6 bg-background">
-      <Card className="w-full max-w-md">
-        <CardHeader className="text-center">
-          <CardTitle>Set new password</CardTitle>
-          <CardDescription>Choose a new password for your account.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="recoveryEmail">Account email</Label>
-              <Input id="recoveryEmail" type="email" autoComplete="email" required
-                value={email} onChange={e => setEmail(e.target.value)} />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="newPassword">New password</Label>
-              <Input
-                id="newPassword"
-                type="password"
-                placeholder="At least 8 characters"
-                value={newPassword}
-                onChange={e => setNewPassword(e.target.value)}
-                required
-                minLength={8}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="confirmPassword">Confirm password</Label>
-              <Input
-                id="confirmPassword"
-                type="password"
-                placeholder="Repeat your new password"
-                value={confirmPassword}
-                onChange={e => setConfirmPassword(e.target.value)}
-                required
-                minLength={8}
-              />
-            </div>
-            <Button type="submit" className="w-full gap-2" disabled={loading}>
-              {loading ? "Updating..." : "Update password"}
-              {!loading && <ArrowRight className="w-4 h-4" />}
-            </Button>
-          </form>
-          <a className="block mt-4 text-center text-sm underline" href="?forgot=1">Request a fresh reset link</a>
-        </CardContent>
-      </Card>
-    </div>
+    <AuthLayout>
+      <AuthHeading title="Set new password">Choose a new password for your account.</AuthHeading>
+      <form onSubmit={handleSubmit}>
+        <div className="auth-field">
+          <Label htmlFor="recoveryEmail">Account email</Label>
+          <Input id="recoveryEmail" type="email" autoComplete="email" required
+            value={email} onChange={e => setEmail(e.target.value)} />
+        </div>
+        <div className="auth-field">
+          <Label htmlFor="newPassword">New password</Label>
+          <Input
+            id="newPassword"
+            type="password"
+            autoComplete="new-password"
+            placeholder="At least 8 characters"
+            value={newPassword}
+            onChange={e => setNewPassword(e.target.value)}
+            required
+            minLength={8}
+          />
+        </div>
+        <div className="auth-field">
+          <Label htmlFor="confirmPassword">Confirm password</Label>
+          <Input
+            id="confirmPassword"
+            type="password"
+            autoComplete="new-password"
+            placeholder="Repeat your new password"
+            value={confirmPassword}
+            onChange={e => setConfirmPassword(e.target.value)}
+            required
+            minLength={8}
+          />
+        </div>
+        <Button type="submit" className="auth-primary" disabled={loading}>
+          {loading ? "Updating..." : "Update password"}
+          {!loading && <ArrowRight className="w-4 h-4" />}
+        </Button>
+      </form>
+      <div className="auth-secondary">
+        <a className="auth-link" href="?forgot=1">Request a fresh reset link</a>
+      </div>
+    </AuthLayout>
   );
 }
 
@@ -127,18 +115,13 @@ function EmailLinkPage({ code }: { code: string }) {
   if (purpose === "signup") return <AuthPage startSignup signupCode={code} />;
   if (purpose === "recovery") return <ResetPasswordPage code={code} />;
   return (
-    <main className="min-h-screen flex items-center justify-center p-6 bg-background">
-      <Card className="w-full max-w-md">
-        <CardHeader>
-          <CardTitle>Continue with your email link</CardTitle>
-          <CardDescription>Choose what you requested from CheddaSplit.</CardDescription>
-        </CardHeader>
-        <CardContent className="grid gap-3">
-          <Button onClick={() => setPurpose("signup")}>Finish creating my account</Button>
-          <Button variant="outline" onClick={() => setPurpose("recovery")}>Reset my password</Button>
-        </CardContent>
-      </Card>
-    </main>
+    <AuthLayout>
+      <AuthHeading title="Continue with your email link">Choose what you requested from CheddaSplit.</AuthHeading>
+      <div className="auth-actions">
+        <Button className="auth-primary" onClick={() => setPurpose("signup")}>Finish creating my account</Button>
+        <Button variant="outline" onClick={() => setPurpose("recovery")}>Reset my password</Button>
+      </div>
+    </AuthLayout>
   );
 }
 

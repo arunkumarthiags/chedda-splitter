@@ -1,0 +1,98 @@
+.auth-shell {
+  --auth-paper: #faf9f5;
+  --auth-ink: #202331;
+  --auth-muted: #525461;
+  --auth-blue: #3042af;
+  --auth-on-blue: #fff;
+  --auth-edge: #d8d6ce;
+  --auth-field: #fffefa;
+  --auth-field-edge: #8c8c93;
+  --auth-stamp: #ac3628;
+  background: var(--auth-paper);
+  color: var(--auth-ink);
+  min-height: 100vh;
+  min-height: 100svh;
+  padding: 0 clamp(1.25rem, 5vw, 5rem) clamp(1.25rem, 4vw, 3rem);
+}
+[data-palette="holiday"] .auth-shell { --auth-paper: #fbf7f1; --auth-stamp: #98334d; }
+.dark .auth-shell {
+  --auth-paper: #1a1c25;
+  --auth-ink: #f7f2e9;
+  --auth-muted: #c0bfc8;
+  --auth-blue: #b7c1ff;
+  --auth-on-blue: #171d49;
+  --auth-edge: #484854;
+  --auth-field: #242732;
+  --auth-field-edge: #858693;
+  --auth-stamp: #ffb3a0;
+}
+.dark[data-palette="holiday"] .auth-shell { --auth-paper: #211d25; --auth-stamp: #ffb6c9; }
+.auth-masthead, .auth-spread { max-width: 78rem; margin-inline: auto; }
+.auth-masthead {
+  display: flex; align-items: center; justify-content: space-between;
+  min-height: 5rem; border-bottom: 1px solid var(--auth-edge);
+}
+.auth-wordmark { display: inline-flex; align-items: center; gap: .6rem; font-size: 1.45rem; font-weight: 750; letter-spacing: -.065em; }
+.auth-mark {
+  display: grid; place-items: center; width: 2.2rem; height: 2.2rem;
+  color: var(--auth-on-blue); background: var(--auth-blue); border-radius: .65rem; transform: rotate(-6deg);
+}
+.auth-mark svg { width: 1.45rem; height: 1.45rem; }
+.auth-masthead button { width: 2.75rem; height: 2.75rem; border: 1px solid var(--auth-edge); border-radius: 50%; }
+.auth-spread { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); gap: clamp(2rem, 6vw, 6.5rem); padding-top: clamp(1.5rem, 3.5vw, 3rem); align-items: stretch; }
+.auth-copy { align-self: center; width: min(100%, 24rem); margin-inline: auto; padding-block: 2.5rem; min-width: 0; overflow-wrap: anywhere; }
+.auth-intro { margin-bottom: 1.8rem; }
+.auth-intro h1 { font: 500 clamp(2.65rem, 4.4vw, 4.3rem)/1.04 Georgia, "Times New Roman", serif; letter-spacing: -.06em; text-wrap: balance; }
+.auth-intro p { margin-top: .75rem; font-size: 1rem; line-height: 1.5; color: var(--auth-muted); }
+.auth-copy form, .auth-actions { display: grid; gap: 1.05rem; }
+.auth-copy label { display: block; font-size: .875rem; font-weight: 650; }
+.auth-field { display: grid; gap: .5rem; }
+.auth-copy input {
+  min-height: 3.15rem; font-size: 1rem; padding-inline: .9rem;
+  color: var(--auth-ink); background: var(--auth-field); border: 1px solid var(--auth-field-edge); border-radius: .6rem;
+}
+.auth-copy input::placeholder { color: var(--auth-muted); opacity: 1; }
+.auth-shell :is(button, a, input):focus-visible { outline: 3px solid var(--auth-blue); outline-offset: 3px; box-shadow: none; }
+.auth-password { position: relative; }
+.auth-password input { padding-right: 3.25rem; }
+.auth-password button { position: absolute; inset: 0 .15rem 0 auto; display: grid; place-items: center; width: 2.85rem; border-radius: .45rem; color: var(--auth-muted); }
+.auth-password svg, .auth-copy .auth-primary svg { width: 1.1rem; height: 1.1rem; }
+.auth-field-heading { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.auth-link { color: var(--auth-blue); text-decoration: underline; text-underline-offset: .23em; font-size: .875rem; font-weight: 650; border-radius: .15rem; }
+.auth-field-heading .auth-link { display: inline-flex; align-items: center; min-height: 2.75rem; margin-block: -.7rem; }
+.auth-copy .auth-primary { min-height: 3.15rem; margin-top: .35rem; background: var(--auth-blue); color: var(--auth-on-blue); border: 0; border-radius: .6rem; width: 100%; font-weight: 650; font-size: 1rem; gap: .65rem; }
+.auth-secondary { margin-top: 1.5rem; border-top: 1px solid var(--auth-edge); padding-top: .75rem; color: var(--auth-muted); font-size: .9rem; }
+.auth-secondary .auth-link { display: inline-flex; align-items: center; min-height: 2.75rem; }
+.auth-actions button, .auth-actions a { min-height: 2.75rem; }
+.auth-feedback { color: var(--auth-stamp); font-size: .9rem; line-height: 1.4; }
+.auth-dinner {
+  position: relative; margin: 0; overflow: hidden; isolation: isolate;
+  min-height: clamp(32rem, calc(100svh - 11rem), 45rem); border-radius: 1.35rem;
+  background: #b45737;
+}
+.auth-dinner img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 47%; }
+.auth-receipt {
+  position: absolute; bottom: 2rem; left: 2rem; width: 12.75rem; padding: 1.05rem 1.05rem .95rem;
+  background: #fffbed; color: #292831; transform: rotate(-5deg);
+  box-shadow: 0 .4rem 1rem #32170633; font-family: ui-monospace, monospace;
+}
+.auth-receipt::after { content: ""; position: absolute; top: calc(100% - 1px); inset-inline: 0; height: .35rem; background: linear-gradient(135deg, #fffbed 25%, transparent 25%) 0 0 / .65rem .65rem repeat-x, linear-gradient(225deg, #fffbed 25%, transparent 25%) 0 0 / .65rem .65rem repeat-x; }
+.auth-receipt-label { display: flex; align-items: center; gap: .42rem; font-size: .65rem; color: #85332d; text-transform: uppercase; letter-spacing: .08em; font-weight: 700; }
+.auth-receipt-label svg { width: .9rem; height: .9rem; }
+.auth-holiday-icon, [data-palette="holiday"] .auth-everyday-icon { display: none; }
+[data-palette="holiday"] .auth-holiday-icon { display: inline; }
+.auth-receipt-title { display: block; margin-top: .55rem; font: italic 1.9rem/1.1 Georgia, serif; letter-spacing: -.05em; }
+.auth-receipt-total { display: block; margin-top: .3rem; font-size: .74rem; }
+.auth-receipt-share { display: flex; justify-content: space-between; align-items: baseline; margin-top: .7rem; padding-top: .5rem; border-top: 1px dashed #898477; font-size: .75rem; }
+.auth-receipt-share strong { font-size: 1rem; }
+@media (max-width: 760px) {
+  .auth-shell { padding-inline: clamp(1.25rem, 6vw, 2.25rem); }
+  .auth-masthead { min-height: 4.25rem; }
+  .auth-spread { grid-template-columns: minmax(0, 1fr); max-width: 29rem; gap: 1.65rem; padding-top: 0; }
+  .auth-copy { width: 100%; padding: 2.35rem 0 0; }
+  .auth-intro { margin-bottom: 1.5rem; }
+  .auth-dinner { min-height: 0; aspect-ratio: 2.2; border-radius: .9rem; }
+  .auth-receipt { bottom: .85rem; left: 1.1rem; padding: .65rem .8rem; width: 9.75rem; }
+  .auth-receipt-title { margin-top: .2rem; font-size: 1.35rem; }
+  .auth-receipt-share { margin-top: .3rem; padding-top: .25rem; }
+}
