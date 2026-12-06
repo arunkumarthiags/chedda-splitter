@@ -1,4 +1,4 @@
-import { pgTable, text, integer, serial, numeric } from "drizzle-orm/pg-core";
+import { index, pgTable, text, integer, serial, numeric, boolean } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -6,6 +6,7 @@ import { z } from "zod";
 export const users = pgTable("users", {
   id: serial("id").primaryKey(),
   authId: text("auth_id").unique(),
+  requireAppSession: boolean("require_app_session").notNull().default(false),
   username: text("username").notNull().unique(),
   password: text("password").notNull().default(""),
   displayName: text("display_name").notNull(),
@@ -49,7 +50,10 @@ export const groupMembers = pgTable("group_members", {
   groupId: integer("group_id").notNull().references(() => groups.id),
   userId: integer("user_id").notNull().references(() => users.id),
   joinedAt: text("joined_at").notNull().default(""),
-});
+}, table => [
+  index("chedda_members_group_user_idx").on(table.groupId, table.userId),
+  index("chedda_members_user_group_idx").on(table.userId, table.groupId),
+]);
 
 export type GroupMember = typeof groupMembers.$inferSelect;
 
@@ -64,7 +68,9 @@ export const expenses = pgTable("expenses", {
   splitType: text("split_type").notNull().default("equal"), // equal, exact, percentage
   createdAt: text("created_at").notNull().default(""),
   notes: text("notes"),
-});
+}, table => [
+  index("chedda_expenses_group_history_idx").on(table.groupId, table.createdAt.desc(), table.id.desc()),
+]);
 
 export const insertExpenseSchema = createInsertSchema(expenses).pick({
   groupId: true,
@@ -85,7 +91,9 @@ export const expenseSplits = pgTable("expense_splits", {
   expenseId: integer("expense_id").notNull().references(() => expenses.id),
   userId: integer("user_id").notNull().references(() => users.id),
   amount: numeric("amount", { precision: 12, scale: 4 }).notNull(), // how much this user owes for this expense
-});
+}, table => [
+  index("chedda_expense_splits_expense_idx").on(table.expenseId, table.id),
+]);
 
 export type ExpenseSplit = typeof expenseSplits.$inferSelect;
 
@@ -98,7 +106,9 @@ export const settlements = pgTable("settlements", {
   amount: numeric("amount", { precision: 12, scale: 4 }).notNull(),
   createdAt: text("created_at").notNull().default(""),
   notes: text("notes"),
-});
+}, table => [
+  index("chedda_settlements_group_history_idx").on(table.groupId, table.createdAt.desc(), table.id.desc()),
+]);
 
 export const insertSettlementSchema = createInsertSchema(settlements).pick({
   groupId: true,
@@ -116,10 +126,13 @@ export const auditLogs = pgTable("audit_logs", {
   id: serial("id").primaryKey(),
   groupId: integer("group_id").notNull().references(() => groups.id),
   userId: integer("user_id").notNull().references(() => users.id),
+  subjectUserId: integer("subject_user_id").references(() => users.id),
   action: text("action").notNull(), // expense_created, expense_deleted, settlement_created, group_created, member_joined
   details: text("details").notNull(),
   createdAt: text("created_at").notNull().default(""),
-});
+}, table => [
+  index("chedda_audit_group_history_idx").on(table.groupId, table.createdAt.desc(), table.id.desc()),
+]);
 
 export type AuditLog = typeof auditLogs.$inferSelect;
 
@@ -139,6 +152,7 @@ export type Activity = {
 // Balance type (computed)
 export type Balance = {
   isCurrentMember: boolean;
+  canSettle: boolean;
   userId: number;
   displayName: string;
   avatarColor: string;

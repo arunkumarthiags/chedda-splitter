@@ -8,16 +8,16 @@ import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { Wallet, Users, Receipt, ArrowRight, ArrowLeft } from "lucide-react";
 
-type Mode = "login" | "register" | "forgotPassword" | "forgotSent";
+type Mode = "login" | "register" | "forgotPassword" | "forgotSent" | "signupSent" | "completeSignup";
 
-export default function AuthPage({ startRecovery = false }: { startRecovery?: boolean }) {
-  const [mode, setMode] = useState<Mode>(startRecovery ? "forgotPassword" : "login");
+export default function AuthPage({ startRecovery = false, startSignup = false, signupCode }: { startRecovery?: boolean; startSignup?: boolean; signupCode?: string }) {
+  const [mode, setMode] = useState<Mode>(signupCode ? "completeSignup" : startSignup ? "register" : startRecovery ? "forgotPassword" : "login");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [loading, setLoading] = useState(false);
-  const { login, register, forgotPassword } = useAuth();
+  const { login, register, completeSignup, forgotPassword } = useAuth();
   const { toast } = useToast();
 
   useEffect(() => {
@@ -25,7 +25,7 @@ export default function AuthPage({ startRecovery = false }: { startRecovery?: bo
   }, [startRecovery]);
 
   function returnToLogin() {
-    if (startRecovery) {
+    if (startRecovery || startSignup || signupCode) {
       window.location.replace(window.location.pathname);
       return;
     }
@@ -47,7 +47,14 @@ export default function AuthPage({ startRecovery = false }: { startRecovery?: bo
       if (mode === "login") {
         await login(username, password);
       } else if (mode === "register") {
-        await register(username, password, displayName, email);
+        await register(email);
+        setMode("signupSent");
+      } else if (mode === "completeSignup" && signupCode) {
+        await completeSignup(username, password, displayName, email, signupCode);
+        window.history.replaceState(null, "", window.location.pathname);
+        setPassword("");
+        setMode("login");
+        toast({ title: "Account created", description: "Sign in with your username and password." });
       } else if (mode === "forgotPassword") {
         await forgotPassword(email);
         setMode("forgotSent");
@@ -153,6 +160,38 @@ export default function AuthPage({ startRecovery = false }: { startRecovery?: bo
           </Card>
         )}
 
+        {(mode === "register" || mode === "signupSent") && (
+          <Card className="w-full max-w-md">
+            <CardHeader className="text-center">
+              <MobileLogo />
+              <CardTitle>{mode === "register" ? "Create your account" : "Check your email"}</CardTitle>
+              <CardDescription>{mode === "register" ? "Open the signup link in your inbox to choose your username and password." :
+                "If this address is new, open the signup link. If you already have an account, sign in or reset your password."}</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              {mode === "register" ? (
+                <form onSubmit={handleSubmit} className="space-y-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="signupEmail">Email</Label>
+                    <Input id="signupEmail" data-testid="input-email" type="email" autoComplete="email"
+                      required value={email} onChange={e => setEmail(e.target.value)} />
+                  </div>
+                  <Button type="submit" className="w-full" data-testid="button-submit-auth" disabled={loading}>{loading ? "Sending..." : "Email me a signup link"}</Button>
+                </form>
+              ) : (
+                <Button type="button" variant="outline" className="w-full" disabled={loading}
+                  onClick={async () => {
+                    setLoading(true);
+                    try { await register(email); toast({ title: "Check your inbox" }); }
+                    catch (err) { toast({ title: "Email could not be sent", description: err instanceof Error ? err.message : "Try again shortly.", variant: "destructive" }); }
+                    finally { setLoading(false); }
+                  }}>Resend signup link</Button>
+              )}
+              <Button variant="ghost" className="w-full" onClick={returnToLogin}>Back to sign in</Button>
+            </CardContent>
+          </Card>
+        )}
+
         {/* Forgot password form */}
         {mode === "forgotPassword" && (
           <Card className="w-full max-w-md">
@@ -193,18 +232,18 @@ export default function AuthPage({ startRecovery = false }: { startRecovery?: bo
         )}
 
         {/* Login / Register form */}
-        {(mode === "login" || mode === "register") && (
+        {(mode === "login" || mode === "completeSignup") && (
           <Card className="w-full max-w-md">
             <CardHeader className="text-center">
               <MobileLogo />
-              <CardTitle>{mode === "login" ? "Welcome back" : "Create your account"}</CardTitle>
+              <CardTitle>{mode === "login" ? "Welcome back" : "Finish creating your account"}</CardTitle>
               <CardDescription>
-                {mode === "login" ? "Sign in to manage your shared expenses" : "Get started splitting expenses with friends"}
+                {mode === "login" ? "Sign in to manage your shared expenses" : "Enter the email address that received this link and choose your account details."}
               </CardDescription>
             </CardHeader>
             <CardContent>
               <form onSubmit={handleSubmit} className="space-y-4">
-                {mode === "register" && (
+                {mode === "completeSignup" && (
                   <div className="space-y-2">
                     <Label htmlFor="displayName">Display Name</Label>
                     <Input
@@ -226,12 +265,13 @@ export default function AuthPage({ startRecovery = false }: { startRecovery?: bo
                     value={username}
                     onChange={e => setUsername(e.target.value)}
                     required
+                    autoComplete="username"
                     autoCapitalize="none"
                     autoCorrect="off"
                     spellCheck={false}
                   />
                 </div>
-                {mode === "register" && (
+                {mode === "completeSignup" && (
                   <div className="space-y-2">
                     <Label htmlFor="email">Email</Label>
                     <Input
@@ -251,7 +291,8 @@ export default function AuthPage({ startRecovery = false }: { startRecovery?: bo
                     id="password"
                     data-testid="input-password"
                     type="password"
-                    placeholder={mode === "register" ? "At least 8 characters" : "Enter password"}
+                    autoComplete={mode === "login" ? "current-password" : "new-password"}
+                    placeholder={mode === "completeSignup" ? "At least 8 characters" : "Enter password"}
                     value={password}
                     onChange={e => setPassword(e.target.value)}
                     required
@@ -278,7 +319,7 @@ export default function AuthPage({ startRecovery = false }: { startRecovery?: bo
                 <button
                   data-testid="button-toggle-auth"
                   className="text-primary font-medium hover:underline"
-                  onClick={() => { setMode(mode === "login" ? "register" : "login"); resetFields(); }}
+                  onClick={() => { if (mode === "completeSignup") returnToLogin(); else { setMode("register"); resetFields(); } }}
                 >
                   {mode === "login" ? "Sign up" : "Sign in"}
                 </button>

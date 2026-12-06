@@ -127,6 +127,7 @@ function AppContent() {
 
   const query = new URLSearchParams(window.location.search);
   const code = query.get("code");
+  if (query.get("signup") === "1") return <AuthPage startSignup signupCode={code ?? undefined} />;
   if (code) return <ResetPasswordPage code={code} />;
 
   // Supabase links issued before the PKCE rollout carry an implicit session.

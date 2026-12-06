@@ -61,6 +61,7 @@ export default function GroupPage() {
   const [expenseOpen, setExpenseOpen] = useState(false);
   const [settleOpen, setSettleOpen] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
+  const [rotatingInvite, setRotatingInvite] = useState(false);
   const [editExpense, setEditExpense] = useState<any>(null);
 
   // Filter/sort state
@@ -242,8 +243,24 @@ export default function GroupPage() {
     });
   }
 
+  async function rotateInvite() {
+    if (!window.confirm("Replace the invite code? Anyone with the old code will need the new one.")) return;
+    setRotatingInvite(true);
+    try {
+      const response = await apiRequest("POST", `/api/groups/${groupId}/invite/rotate`);
+      const { inviteCode } = await response.json();
+      queryClient.setQueryData(["/api/groups", groupId], (group: any) => group && { ...group, inviteCode });
+      queryClient.invalidateQueries({ queryKey: ["/api/groups"] });
+      toast({ title: "Invite code replaced" });
+    } catch (err: any) {
+      toast({ title: "Could not replace the invite code", description: err.message, variant: "destructive" });
+    } finally {
+      setRotatingInvite(false);
+    }
+  }
+
   async function removeMember(targetUserId: number) {
-    if (!window.confirm("Remove this member and replace the group invite code? Existing invitations will need the new code.")) return;
+    if (!window.confirm("Remove this member and replace the group invite code? Their expense history and balance will stay in the group.")) return;
     try {
       const response = await apiRequest("DELETE", `/api/groups/${groupId}/members/${targetUserId}`);
       const { inviteCode } = await response.json();
@@ -566,7 +583,7 @@ export default function GroupPage() {
             </div>
 
             {balances?.some((b: any) => b.isCurrentMember === false) && (
-              <p className="text-sm text-muted-foreground">Invite a former member back to record a settlement with them.</p>
+              <p className="text-sm text-muted-foreground">Use Settle Up to record a payment against a former member’s outstanding balance.</p>
             )}
             {debts && debts.length > 0 && (
               <div>
@@ -713,6 +730,13 @@ export default function GroupPage() {
                 {group?.inviteCode}
                 {copiedCode ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4 text-muted-foreground" />}
               </button>
+              {isCreator && (
+                <div className="mt-2">
+                  <Button variant="ghost" size="sm" onClick={rotateInvite} disabled={rotatingInvite} data-testid="button-rotate-invite">
+                    {rotatingInvite ? "Replacing…" : "Replace invite code"}
+                  </Button>
+                </div>
+              )}
             </div>
 
             <div className="mt-4">
@@ -785,10 +809,14 @@ export default function GroupPage() {
             open={settleOpen}
             onOpenChange={setSettleOpen}
             groupId={groupId}
-            members={members.map((m: any) => m.user)}
+            members={[
+              ...members.map(m => m.user),
+              ...(balances ?? []).filter(b => !b.isCurrentMember && b.canSettle).map(b => ({
+                id: b.userId, displayName: b.displayName, formerBalance: b.amount,
+              })),
+            ]}
             currentUserId={user?.id || 0}
-            debts={(debts || []).filter((d: any) => members.some((m: any) => m.userId === d.fromUserId)
-              && members.some((m: any) => m.userId === d.toUserId))}
+            debts={debts ?? []}
           />
         </>
       )}

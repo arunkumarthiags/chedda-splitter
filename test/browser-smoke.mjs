@@ -82,6 +82,15 @@ test("a trip can be created, edited and partially settled in Chrome", { timeout:
   await byId("input-username").fill(owner.username);
   await byId("input-password").fill(password);
   await byId("button-submit-auth").click();
+  await byId("button-create-group").waitFor();
+  const sessionCookie = (await page.context().cookies(origin)).find(cookie => cookie.name === "__Host-chedda_session");
+  assert.ok(sessionCookie?.httpOnly && sessionCookie.secure && sessionCookie.sameSite === "Strict");
+  assert.equal(await page.evaluate(() => localStorage.getItem("splittrip_token")), null);
+  assert.equal(await page.evaluate(() => document.cookie.includes("__Host-chedda_session=")), false);
+  const denied = await page.request.post(origin + "/api/groups", {
+    headers: { Origin: "https://other.example.test" }, data: { name: "Untrusted origin" },
+  });
+  assert.ok([401, 403].includes(denied.status()));
   await byId("button-create-group").click();
   await byId("input-group-name").fill("Trip " + tag);
   await byId("button-confirm-create-group").click();
@@ -164,6 +173,34 @@ test("a trip can be created, edited and partially settled in Chrome", { timeout:
   await selectAppearance("Use device setting");
   await page.emulateMedia({ colorScheme: "light" });
   await page.waitForFunction(() => !document.documentElement.classList.contains("dark"));
+
+  // Remove a member carrying debt, then reconcile from the remaining owner's view.
+  await byId("tab-members").click();
+  page.once("dialog", dialog => dialog.accept());
+  await byId("button-remove-member-" + guest.id).click();
+  await byId("member-" + guest.id).waitFor({ state: "detached" });
+  await byId("tab-balances").click();
+  await byId("balance-" + guest.id).getByText(/former member/).waitFor();
+  await byId("button-settle-up").click();
+  await byId("suggested-debt-0").click();
+  assert.equal(await byId("input-settle-amount").inputValue(), "7.00");
+  await byId("button-confirm-settle").click();
+  await page.getByText("All settled up", { exact: true }).waitFor();
+  await byId("tab-members").click();
+  assert.equal(await byId("member-" + guest.id).count(), 0);
+
+  await page.goto(origin);
+  await byId("button-user-menu").click();
+  await page.context().setOffline(true);
+  await byId("button-logout").click();
+  await byId("button-submit-auth").waitFor();
+  await page.context().setOffline(false);
+  await page.reload();
+  await byId("button-submit-auth").waitFor();
+  assert.equal(await page.evaluate(() => localStorage.getItem("splittrip_token")), null);
+  assert.equal((await page.request.get(origin + "/api/auth/me", {
+    headers: { "X-Chedda-Session": "cookie" },
+  })).status(), 401);
 
   await page.goto(origin + "/?code=fixture-recovery-code");
   await page.locator("#recoveryEmail").waitFor();
