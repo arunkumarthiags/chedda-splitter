@@ -21,9 +21,11 @@ type Props = {
   members: Member[];
   currentUserId: number;
   debts: Debt[];
+  loadingDebts: boolean;
+  debtsError: boolean;
 };
 
-export function SettleUpDialog({ open, onOpenChange, groupId, members, currentUserId, debts }: Props) {
+export function SettleUpDialog({ open, onOpenChange, groupId, members, currentUserId, debts, loadingDebts, debtsError }: Props) {
   const [paidById, setPaidById] = useState(currentUserId.toString());
   const [paidToId, setPaidToId] = useState("");
   const [amount, setAmount] = useState("");
@@ -96,7 +98,8 @@ export function SettleUpDialog({ open, onOpenChange, groupId, members, currentUs
           <DialogDescription>Record a payment between group members.</DialogDescription>
         </DialogHeader>
 
-        {/* Suggested settlements */}
+        {loadingDebts && <p role="status" className="text-sm text-muted-foreground">Loading suggested payments…</p>}
+        {debtsError && <p role="alert" className="text-sm">Suggestions could not be loaded. You can still enter a payment below.</p>}
         {suggestedDebts.length > 0 && (
           <div className="space-y-2">
             <p className="text-xs text-muted-foreground font-medium">Suggested Settlements</p>

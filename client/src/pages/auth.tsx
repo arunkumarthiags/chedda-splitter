@@ -9,7 +9,7 @@ import { ArrowRight, Eye, EyeOff } from "lucide-react";
 
 type Mode = "login" | "register" | "forgotPassword" | "forgotSent" | "signupSent" | "completeSignup";
 
-export default function AuthPage({ startRecovery = false, startSignup = false, signupCode }: { startRecovery?: boolean; startSignup?: boolean; signupCode?: string }) {
+export default function AuthPage({ startRecovery = false, startSignup = false, signupCode, onLoginStart }: { startRecovery?: boolean; startSignup?: boolean; signupCode?: string; onLoginStart?: () => void }) {
   const [mode, setMode] = useState<Mode>(signupCode ? "completeSignup" : startSignup ? "register" : startRecovery ? "forgotPassword" : "login");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -56,6 +56,7 @@ export default function AuthPage({ startRecovery = false, startSignup = false, s
     setLoading(true);
     try {
       if (mode === "login") {
+        onLoginStart?.();
         await login(username, password);
       } else if (mode === "register") {
         await register(email);

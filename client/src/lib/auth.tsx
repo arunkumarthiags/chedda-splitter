@@ -4,6 +4,18 @@ import { queryClient } from "./queryClient";
 
 const TOKEN_KEY = "splittrip_token";
 
+function mayHaveSession() {
+  try {
+    if (localStorage.getItem(TOKEN_KEY)) return true;
+  } catch { /* Cookies can still work when storage is unavailable. */ }
+  try {
+    // The server requires the companion cookie before accepting a browser session.
+    return document.cookie.split(";").some(part => /^(?:__Host-)?chedda_presence=.+/.test(part.trim()));
+  } catch {
+    return true;
+  }
+}
+
 function clearLegacyToken() {
   try { localStorage.removeItem(TOKEN_KEY); } catch { /* Storage can be disabled. */ }
 }
@@ -31,23 +43,26 @@ const AuthContext = createContext<AuthContextType | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [restoreOnMount] = useState(mayHaveSession);
+  const [isLoading, setIsLoading] = useState(restoreOnMount);
 
   useEffect(() => {
     let live = true;
-    let legacy: string | null = null;
-    try { legacy = localStorage.getItem(TOKEN_KEY); } catch { /* Cookie-only login still works. */ }
-    const request = legacy
-      ? apiRequest("POST", "/api/auth/browser-session", undefined, { authorization: "Bearer " + legacy })
-      : apiRequest("GET", "/api/auth/me");
-    request.then(async res => {
-      const profile = await res.json();
-      if (legacy) clearLegacyToken();
-      if (live) setUser(profile);
-    }).catch((err: Error) => {
-      if (err.message.startsWith("401:")) clearLegacyToken();
-      if (live) setUser(null);
-    }).finally(() => { if (live) setIsLoading(false); });
+    if (restoreOnMount) {
+      let legacy: string | null = null;
+      try { legacy = localStorage.getItem(TOKEN_KEY); } catch { /* Cookie-only login still works. */ }
+      const request = legacy
+        ? apiRequest("POST", "/api/auth/browser-session", undefined, { authorization: "Bearer " + legacy })
+        : apiRequest("GET", "/api/auth/me");
+      request.then(async res => {
+        const profile = await res.json();
+        if (legacy) clearLegacyToken();
+        if (live) setUser(profile);
+      }).catch((err: Error) => {
+        if (err.message.startsWith("401:")) clearLegacyToken();
+        if (live) setUser(null);
+      }).finally(() => { if (live) setIsLoading(false); });
+    }
 
     function handleSignOut(event: StorageEvent) {
       if (event.key === "chedda_signed_out") {
@@ -59,7 +74,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     window.addEventListener("storage", handleSignOut);
     return () => { live = false; window.removeEventListener("storage", handleSignOut); };
-  }, []);
+  }, [restoreOnMount]);
 
   const login = useCallback(async (username: string, password: string) => {
     const res = await apiRequest("POST", "/api/auth/login", { username, password });

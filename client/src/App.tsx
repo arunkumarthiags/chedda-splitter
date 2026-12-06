@@ -7,16 +7,26 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { AuthProvider, useAuth } from "@/lib/auth";
 import NotFound from "@/pages/not-found";
 import AuthPage from "@/pages/auth";
-import Dashboard from "@/pages/dashboard";
-import GroupPage from "@/pages/group";
+import UnavailableView from "@/components/UnavailableView";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { AuthHeading, AuthLayout } from "@/components/AuthLayout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { ArrowRight } from "lucide-react";
+
+const loadDashboard = () => import("@/pages/dashboard");
+const loadGroup = () => import("@/pages/group");
+const Dashboard = lazy(() => loadDashboard().catch(() => ({ default: UnavailableView })));
+const GroupPage = lazy(() => loadGroup().catch(() => ({ default: UnavailableView })));
+
+function warmSignedInRoute() {
+  const load = window.location.hash.startsWith("#/group/") ? loadGroup : loadDashboard;
+  // Overlap code download with account verification. The route handles load failures.
+  void load().catch(() => {});
+}
 
 function parseHashParams(hash: string): URLSearchParams {
   return new URLSearchParams(hash.startsWith("#") ? hash.slice(1) : hash);
@@ -127,6 +137,9 @@ function EmailLinkPage({ code }: { code: string }) {
 
 function AppContent() {
   const { user, isLoading } = useAuth();
+  useEffect(() => {
+    if (isLoading && !window.location.search) warmSignedInRoute();
+  }, [isLoading]);
 
   const query = new URLSearchParams(window.location.search);
   const code = query.get("code");
@@ -159,17 +172,19 @@ function AppContent() {
   }
 
   if (!user) {
-    return <AuthPage />;
+    return <AuthPage onLoginStart={warmSignedInRoute} />;
   }
 
   return (
-    <Router hook={useHashLocation}>
-      <Switch>
-        <Route path="/" component={Dashboard} />
-        <Route path="/group/:id" component={GroupPage} />
-        <Route component={NotFound} />
-      </Switch>
-    </Router>
+    <Suspense fallback={<p className="p-6 text-center text-muted-foreground" role="status">Loading your page…</p>}>
+      <Router hook={useHashLocation}>
+        <Switch>
+          <Route path="/" component={Dashboard} />
+          <Route path="/group/:id" component={GroupPage} />
+          <Route component={NotFound} />
+        </Switch>
+      </Router>
+    </Suspense>
   );
 }
 
